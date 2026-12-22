@@ -12,7 +12,8 @@ import { Input } from './input.js';
 import { computeStats, xpToNext, ELEM_COLORS } from './stats.js';
 import { classById, UNLOCK_LEVELS } from './data/classes.js';
 import { raceById } from './data/races.js';
-import { themeForFloor, ARCHETYPES } from './data/enemies.js';
+import { floorTheme, ARCHETYPES } from './data/enemies.js';
+import { Fate } from './fate.js';
 import { blobTexture } from './textures.js';
 import { RARITIES, rarityIndex } from './data/items.js';
 import { generateItem, salvageValue } from './loot.js';
@@ -62,6 +63,7 @@ export class Game {
     this.blobs = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: blobTexture(), transparent: true, depthWrite: false }), 160);
     this.blobs.frustumCulled = false; this.blobs.renderOrder = 1;
     this.scene.add(this.blobs);
+    this.fate = new Fate(this);
     this.titleScene = new TitleScene(document.getElementById('title-pipes'));
     this.resize();
     addEventListener('resize', () => this.resize());
@@ -116,8 +118,8 @@ export class Game {
     };
     this.applySettings();
     this.recompute(true);
-    this.loadFloor(hero.floor || 1);
     this.running = true; this.paused = false;
+    this.loadFloor(hero.floor || 1);
     this.keepAwake();
   }
 
@@ -176,8 +178,9 @@ export class Game {
     const hero = this.hero;
     hero.floor = floor;
     hero.maxFloor = Math.max(hero.maxFloor || 1, floor);
-    this.theme = themeForFloor(floor);
-    this.dungeon = generateDungeon(floor);
+    const plan = this.fate.prepare(floor);
+    this.theme = floorTheme(plan.theme, floor);
+    do this.dungeon = generateDungeon(floor, this.theme, plan.layout); while (!this.dungeon.connected);
     this.world = buildWorld(this.scene, this.dungeon, this.theme, this.lights);
     applyTheme(this.scene, this.lights, this.theme);
     const d = this.dungeon;
@@ -209,19 +212,22 @@ export class Game {
     this.camera.position.set(sx, 16, sz + 10);
     this.ui.onFloorLoaded(floor, this.theme, d.isBoss);
     saveHero(hero);
+    this.fate.onFloor();
   }
 
-  maxPotions() { return 4 + Math.floor((this.hero.level || 1) / 15); }
+  maxPotions() { return Math.max(1, 4 + Math.floor((this.hero.level || 1) / 15) + this.fate.extraPotions()); }
+  makeItem(o) { return generateItem({ floor: this.hero.floor, mf: this.stats.mf, ...o }); }
 
   // Monster density multiplier from Options (High by default).
-  densityMult() { return { normal: 1, high: 1.6, swarm: 2.4 }[this.hero.settings.density || 'high'] || 1.6; }
+  densityMult() { return Math.min(2.6, ({ normal: 1, high: 1.6, swarm: 2.4 }[this.hero.settings.density || 'high'] || 1.6) * this.fate.density()); }
 
   // One pack of monsters (normal, champion or rare-elite) belonging to an area, so it can respawn later.
   spawnPack(cx, cz, area, { small = false, roam = false, noElite = false } = {}) {
     const floor = this.hero.floor, archs = Object.keys(ARCHETYPES);
-    const r = Math.random();
-    const elite = noElite ? 0 : r < 0.06 + Math.min(0.08, floor * 0.002) ? 2 : r < 0.18 ? 1 : 0;
-    const arch = weighted(archs, (a) => ARCHETYPES[a].weight);
+    const F = this.fate, odds = F.eliteOdds(), r = Math.random() / odds;
+    F.faction = randi(0, 1);
+    const elite = noElite && odds < 9 ? 0 : r < (0.06 + Math.min(0.08, floor * 0.002)) / (odds > 9 ? 100 : 1) ? 2 : r < 0.18 ? 1 : 0;
+    const arch = F.pickArch(weighted(archs, (a) => ARCHETYPES[a].weight));
     const def = ARCHETYPES[arch];
     let n = def.group ? randi(def.group[0], def.group[1]) : randi(2, 4);
     if (small) n = Math.max(2, n - 1);
@@ -276,7 +282,7 @@ export class Game {
     }
     if (d.isBoss) {
       const [bx, bz] = d.tileCenter(d.end.cx, d.end.cy);
-      this.boss = createEnemy(this, 'brute', bx, bz, { boss: true });
+      this.boss = createEnemy(this, 'brute', bx, bz, { boss: true, ...this.fate.bossOf() });
     }
   }
 
@@ -299,7 +305,7 @@ export class Game {
     if (d.isBoss) return;
     this.hunterT -= dt;
     if (this.hunterT <= 0) {
-      this.hunterT = rand(16, 28) / this.densityMult();
+      this.hunterT = rand(16, 28) / this.densityMult() * this.fate.spawnRate();
       if (this.enemies.length > 260) return;
       for (let t = 0; t < 30; t++) {
         const a = rand(0, Math.PI * 2), r = rand(22, 30);
@@ -346,11 +352,7 @@ export class Game {
 
   descend() {
     if (this.player.dead || !this.nearStairs) return;
-    this.nearStairs = false;
-    const next = this.hero.floor + 1;
-    this.ui.toast(`Descending to floor ${next}...`);
-    sfx('stairs');
-    this.loadFloor(next);
+    this.fate.leave();
   }
 
   // ---------- flow field toward the player ----------
@@ -399,7 +401,7 @@ export class Game {
   findTarget(range, from = this.player.pos) {
     let best = null, bd = range * range;
     for (const e of this.activeEnemies) {
-      if (e.dead) continue;
+      if (e.dead || e.peaceful) continue;
       const d = dist2(e.pos.x, e.pos.z, from.x, from.z) - (e.radius * e.radius);
       if (d < bd && hasLOS(this.dungeon, from.x, from.z, e.pos.x, e.pos.z)) { bd = d; best = e; }
     }
@@ -432,7 +434,8 @@ export class Game {
       this.fx.burst(x, 0.4, z, col, 14, 5, 0.4);
       const p = this.player;
       if (!p.dead && dist2(p.pos.x, p.pos.z, x, z) <= (r + p.radius) ** 2) hurtPlayer(this, dmg, elem, src, src ? src.level : this.floorLevel);
-      for (const m of this.minions) if (dist2(m.pos.x, m.pos.z, x, z) <= (r + 0.4) ** 2) this.hurtMinion(m, dmg);
+      for (const m of [...this.minions]) if (dist2(m.pos.x, m.pos.z, x, z) <= (r + 0.4) ** 2) this.hurtMinion(m, dmg);
+      this.fate.crossfire(x, z, r, dmg, src);
     };
     if (delay > 0) this.schedule(delay, go); else go();
   }
@@ -449,7 +452,7 @@ export class Game {
     if (o.elem === 'phys' && o.owner === 'player' && sz < 0.4) pr.mesh.scale.set(sz * 0.5, sz * 0.5, sz * 2.4);
     Object.assign(pr, { owner: o.owner, x: o.x, z: o.z, ang: o.ang, speed: o.speed, life: (o.range || 14) / o.speed, size: sz,
       elem: o.elem, pierce: o.pierce || 0, explode: o.explode || 0, homing: !!o.homing, wobble: !!o.wobble, hitOpts: o.hitOpts,
-      split: o.split, exploded: false, dmg: o.dmg, src: o.src, color: o.color, hit: new Set(), t: 0, noSplit: !!o.noSplit });
+      split: o.split, exploded: false, dmg: o.dmg, src: o.src, color: o.color, hit: new Set(), t: 0, noSplit: !!o.noSplit, bounce: o.owner === 'player' ? this.fate.n('rubber') * 2 : 0 });
     pr.mesh.position.set(o.x, 1, o.z);
     pr.mesh.rotation.y = o.ang;
     this.scene.add(pr.mesh);
@@ -506,9 +509,10 @@ export class Game {
     const p = this.player, s = this.stats;
     const mine = this.minions.filter((m) => m.kind === kind);
     if (mine.length >= sk.max) { const old = mine[0]; this.removeMinion(old, true); }
-    const mesh = buildMinion(kind);
+    const mesh = flags.mesh || buildMinion(kind);
     const a = rand(0, Math.PI * 2);
     let x = p.pos.x + Math.sin(a) * 1.5, z = p.pos.z + Math.cos(a) * 1.5;
+    if (flags.at) [x, z] = flags.at;
     if (!this.dungeon.walkable(x, z)) { x = p.pos.x; z = p.pos.z; }
     mesh.position.set(x, 0, z);
     // green ally ring, like the coloured rings under elites
@@ -521,7 +525,8 @@ export class Game {
       ranged: kind === 'imp', speed: kind === 'wolf' ? 7.5 : 5.5, dmgMult: sk.dmgMult * (1 + s.minionDmg / 100) * (1 + 0.15 * (rank - 1)),
       elem: kind === 'imp' ? 'fire' : 'phys', facing: 0, retarget: 0, martyr: !!flags.martyr, frenzied: !!flags.frenzied });
     this.fx.burst(x, 0.5, z, 0x80ff80, 12, 4, 0.5);
-    this.fx.emote(x, 1.7, z, '❤', '');
+    if (!flags.at) this.fx.emote(x, 1.7, z, '❤', '');
+    return this.minions[this.minions.length - 1];
   }
   hurtMinion(m, dmg) {
     m.hp -= dmg * 0.6;
@@ -592,6 +597,7 @@ export class Game {
     e.aggro = true;
     const y = (e.arch === 'brute' || e.boss ? 2.4 : 1.9) * e.scale;
     if (e.boss) { const line = BOSS_LINES[this.theme.id]; this.fx.emote(e.pos.x, y + 0.6, e.pos.z, line, 'line'); this.ui.toast(`${e.name}: "${line}"`, 'boss'); return; }
+    if (e.rival) { this.fate.greet(e); return; }
     if (!loud && Math.random() < 0.6) return;
     this.fx.emote(e.pos.x, y, e.pos.z, '!', '');
     if (loud && Math.random() < 0.3) this.schedule(0.35, () => { if (!e.dead) this.fx.emote(e.pos.x, y + 0.2, e.pos.z, pick(BARKS[this.theme.id] || BARKS.crypt), 'line'); });
@@ -611,7 +617,7 @@ export class Game {
     }
   }
 
-  onEnemyKilled(e) {
+  onEnemyKilled(e, over = 0) {
     const hero = this.hero, s = this.stats;
     if (e.suicide) { this.scene.remove(e.mesh); return; }
     hero.kills = (hero.kills || 0) + 1;
@@ -621,6 +627,8 @@ export class Game {
     for (const c of [0xffe040, 0xff60a0, 0x60d0ff, 0x80ff60]) this.fx.burst(e.pos.x, cy, e.pos.z, c, e.boss ? 20 : 4, 6, 0.8, 7);
     this.fx.ring(e.pos.x, e.pos.z, 1.2 * e.scale, 0xffffff, 0.3);
     e.bar.visible = false;
+    this.fate.onKill(e, over);
+    if (e.fowl) { this.scene.remove(e.mesh); return; }
     (this.dying || (this.dying = [])).push({ mesh: e.mesh, t: 0, s: e.mesh.scale.x });
     this.addXp(16.5 * power(e.level) * e.xp * s.xpMult);
     const ilvl = e.level + (e.elite ? 1 : 0) + (e.boss ? 2 : 0);
@@ -629,7 +637,8 @@ export class Game {
     if (e.boss) { items = 5 + randi(0, 2); minR = 2; }
     else if (e.elite === 2) { items = randi(2, 3); minR = 1; }
     else if (e.elite === 1) items = chance(0.6) ? 1 : 0;
-    else if (chance(e.minionOf ? 0.02 : e.hunter ? 0.04 : 0.06)) items = 1;
+    else if (chance(e.minionOf ? 0.02 : e.hunter ? 0.04 : 0.06 * this.fate.lootMult())) items = 1;
+    if (e.elite && this.fate.twist === 'giants') items *= 2;
     if (e.elite && s.powers.has('treasure')) items++;
     for (let i = 0; i < items; i++) this.spawnItem(e.pos.x, e.pos.z, { ilvl, minRarity: minR });
     if (e.boss) {
@@ -641,7 +650,7 @@ export class Game {
       this.shake(0.5);
       for (let i = 0; i < 8; i++) this.spawnGold(e.pos.x, e.pos.z, e.level, 3);
     }
-    if (chance(e.boss ? 1 : e.elite ? 0.8 : 0.3)) this.spawnGold(e.pos.x, e.pos.z, e.level, e.elite ? 3 : 1);
+    if (chance(e.boss ? 1 : e.elite ? 0.8 : 0.3 * this.fate.lootMult())) this.spawnGold(e.pos.x, e.pos.z, e.level, (e.elite ? 3 : 1) * this.fate.lootMult());
     if (hero.potions < this.maxPotions() && chance(e.elite ? 0.35 : 0.035)) { hero.potions++; this.fx.text(this.player.pos.x, 2.6, this.player.pos.z, '+1 Potion', 'heal'); }
     if (e.minionOf) e.minionOf.summoned = Math.max(0, (e.minionOf.summoned || 1) - 1);
   }
@@ -676,15 +685,18 @@ export class Game {
 
   playerDied() {
     const p = this.player;
-    if (p.dead) return;
+    if (p.dead || this.fate.cheatDeath()) return;
     p.dead = true; p.hp = 0; this.nearStairs = false;
     sfx('death');
     const lost = Math.floor(this.hero.gold * 0.05);
     this.hero.gold -= lost;
     this.hero.deaths = (this.hero.deaths || 0) + 1;
     this.fx.burst(p.pos.x, 1, p.pos.z, 0xff2020, 40, 6, 1);
+    // the delve ends with you: boons are gone, everything else you own stays
+    const run = this.fate.end();
+    this.fate.begin(this.hero.floor);
     saveHero(this.hero);
-    setTimeout(() => { if (this.player.dead) this.ui.showDeath(lost); }, 900);
+    setTimeout(() => { if (this.player.dead) this.ui.showDeath(lost, run); }, 900);
   }
 
   respawn(floor) {
@@ -698,6 +710,7 @@ export class Game {
     if (p.dead || p.potionCd > 0 || hero.potions <= 0 || p.hp >= this.stats.maxHp) return;
     hero.potions--; p.potionCd = 1.2;
     sfx('potion');
+    this.fate.onPotion();
     healPlayer(this, this.stats.maxHp * 0.45 * this.stats.potionMult);
     p.mana = Math.min(this.stats.maxMana, p.mana + this.stats.maxMana * 0.3);
     p.poisonT = p.burnT = 0;
@@ -756,9 +769,10 @@ export class Game {
       if (e.dead) { this.enemies.splice(i, 1); continue; }
       const d2 = dist2(e.pos.x, e.pos.z, p.pos.x, p.pos.z);
       e.mesh.visible = d2 < ACTIVE_R2 * 1.2;
-      if (d2 < ACTIVE_R2 || e.boss) this.activeEnemies.push(e);
+      if (d2 < ACTIVE_R2 || e.boss || e.fled) this.activeEnemies.push(e);
     }
-    for (const e of this.activeEnemies) if (!e.dead) { updateEnemy(this, e, dt); if (!e.dead) animateEnemy(this, e, dt); }
+    const et = this.fate.enemyTime();
+    for (const e of this.activeEnemies) if (!e.dead) { updateEnemy(this, e, dt * et); if (!e.dead) { animateEnemy(this, e, dt); this.fate.dress(e); } }
     this.updateDying(dt);
     this.separate();
     this.updateMinions(dt);
@@ -772,6 +786,7 @@ export class Game {
     // world anim
     const now = performance.now() / 1000;
     this.world.update(dt, now, p.pos);
+    this.fate.update(dt);
     this.updateBlobs();
 
     // camera
@@ -891,8 +906,10 @@ export class Game {
     // movement
     const spd = s.moveSpeed * (p.chillT > 0 ? 0.65 : 1);
     let moving = false;
+    const ice = this.fate.twist === 'ice';
+    if (ice) this.fate.slide(p.castLock <= 0 ? input.mx * input.moveLen : 0, p.castLock <= 0 ? input.mz * input.moveLen : 0, spd, dt);
     if (input.moveLen > 0.12 && p.castLock <= 0) {
-      moveWithCollision(this.dungeon, p.pos, input.mx * spd * dt * input.moveLen, input.mz * spd * dt * input.moveLen, p.radius);
+      if (!ice) moveWithCollision(this.dungeon, p.pos, input.mx * spd * dt * input.moveLen, input.mz * spd * dt * input.moveLen, p.radius);
       if (p.swing <= 0) p.facing = Math.atan2(input.mx, input.mz);
       moving = true;
     }
@@ -918,6 +935,7 @@ export class Game {
       castSkill(this, i, target);
       input.fire[i] = null; input.consume(i);
       p.cds[i] = (sk.cd || 0) * (1 - s.cdr / 100);
+      this.fate.onCast(i, target, cost);
       p.castLock = 0.12; p.atkT = Math.max(p.atkT, 0.15);
     }
     // Basic attack. Tap = strike the nearest enemy (walking to it if needed); hold = keep attacking.
@@ -1010,11 +1028,11 @@ export class Game {
     if (r) { this.aimRing.position.set(t.pos.x, 0.13, t.pos.z); this.aimRing.scale.set(r, 1, r); }
   }
   updateBlobs() {
-    const m = this._bm || (this._bm = new THREE.Matrix4());
+    const big = this.fate.sizeMul, m = this._bm || (this._bm = new THREE.Matrix4());
     let n = 0;
     const put = (x, z, r, y = 0) => { if (n >= 160) return; m.makeScale(r * 2.4, 1, r * 2.4).setPosition(x, 0.03 + y * 0, z); this.blobs.setMatrixAt(n++, m); };
     const p = this.player;
-    if (!p.dead) put(p.pos.x, p.pos.z, 0.42 * this.race.scale);
+    if (!p.dead) put(p.pos.x, p.pos.z, 0.42 * this.race.scale * big);
     for (const e of this.activeEnemies) if (!e.dead && e.mesh.visible) put(e.pos.x, e.pos.z, e.radius * 1.05);
     for (const mm of this.minions) put(mm.pos.x, mm.pos.z, 0.38);
     this.blobs.count = n;
@@ -1091,7 +1109,8 @@ export class Game {
     const p = this.player;
     for (let i = this.projectiles.length - 1; i >= 0; i--) {
       const pr = this.projectiles[i];
-      pr.life -= dt; pr.t += dt;
+      const slow = pr.owner === 'enemy' && this.fate.slowT > 0 ? 0.15 : 1;
+      pr.life -= dt * slow; pr.t += dt;
       let dead = pr.life <= 0;
       if (pr.homing && pr.owner === 'player') {
         const t = this.findTargetNoLos(pr.x, pr.z, 7, pr.hit);
@@ -1103,7 +1122,15 @@ export class Game {
       }
       const wob = pr.wobble ? Math.sin(pr.t * 9) * 0.9 : 0;
       const ang = pr.ang + wob;
-      pr.x += Math.sin(ang) * pr.speed * dt; pr.z += Math.cos(ang) * pr.speed * dt;
+      const ox = pr.x, oz = pr.z;
+      pr.x += Math.sin(ang) * pr.speed * dt * slow; pr.z += Math.cos(ang) * pr.speed * dt * slow;
+      if (pr.bounce > 0 && !this.dungeon.walkable(pr.x, pr.z) && this.dungeon.walkable(ox, oz)) {
+        const hx = !this.dungeon.walkable(pr.x, oz), hz = !this.dungeon.walkable(ox, pr.z);
+        if (hx || !hz) pr.ang = -pr.ang;
+        if (hz || !hx) pr.ang = Math.PI - pr.ang;
+        pr.x = ox; pr.z = oz; pr.bounce--; pr.hit.clear(); pr.life = Math.max(pr.life, 7 / pr.speed);
+        pr.hitOpts = { ...pr.hitOpts, mult: (pr.hitOpts.mult ?? 1) * 1.25 };
+      }
       pr.mesh.position.set(pr.x, pr.wobble ? 0.8 : 1, pr.z);
       pr.mesh.rotation.y = ang;
       if (pr.wobble) pr.mesh.rotation.x += dt * 12;
@@ -1140,7 +1167,8 @@ export class Game {
             hurtPlayer(this, pr.dmg, pr.elem, pr.src, pr.src ? pr.src.level : this.floorLevel);
             this.fx.burst(pr.x, 1, pr.z, pr.color, 6, 3, 0.25);
             dead = true;
-          } else for (const m of this.minions) {
+          } else if (this.fate.strayShot(pr)) dead = true;
+          else for (const m of this.minions) {
             if (dist2(m.pos.x, m.pos.z, pr.x, pr.z) < 0.5) { this.hurtMinion(m, pr.dmg); dead = true; break; }
           }
         }
@@ -1156,7 +1184,7 @@ export class Game {
   findTargetNoLos(x, z, r, exclude) {
     let best = null, bd = r * r;
     for (const e of this.activeEnemies) {
-      if (e.dead || exclude.has(e)) continue;
+      if (e.dead || e.peaceful || exclude.has(e)) continue;
       const d = dist2(e.pos.x, e.pos.z, x, z);
       if (d < bd) { bd = d; best = e; }
     }
@@ -1212,6 +1240,7 @@ export class Game {
         }
         if (d2 < 0.6) {
           this.hero.gold += d.gold;
+          this.fate.onGold();
           sfx('gold');
           this.fx.text(p.pos.x, 2.2, p.pos.z, '+' + fmt(d.gold) + 'g', 'gold');
           this.scene.remove(d.mesh); this.drops.splice(i, 1);
@@ -1229,7 +1258,14 @@ export class Game {
 
   updateProps(dt) {
     const p = this.player;
-    for (const pr of this.props) {
+    for (const pr of [...this.props]) {
+      if (pr.kind === 'event') {
+        if (pr.tick) pr.tick(pr, dt);
+        if (pr.used || p.dead || this.paused) continue;
+        const near = dist2(pr.x, pr.z, p.pos.x, p.pos.z) < pr.r * pr.r;
+        if (!near) pr.wait = false; else if (!pr.wait) pr.use(pr);
+        continue;
+      }
       if (pr.used) {
         if (pr.kind === 'chest' && pr.mesh.userData.lid.rotation.x > -1.2) pr.mesh.userData.lid.rotation.x -= dt * 5;
         continue;
@@ -1241,7 +1277,7 @@ export class Game {
       pr.used = true;
       if (pr.kind === 'chest') {
         pr.mesh.userData.lid.position.z = -0.2; pr.mesh.userData.lid.position.y = 0.75;
-        const n = randi(2, 3) + (chance(0.1) ? 2 : 0);
+        const n = randi(2, 3) + (chance(0.1) ? 2 : 0) + this.fate.n('finders');
         for (let i = 0; i < n; i++) this.schedule(i * 0.15, () => this.spawnItem(pr.x, pr.z, { ilvl: this.floorLevel + 1, minRarity: 1 }));
         for (let i = 0; i < 3; i++) this.spawnGold(pr.x, pr.z, this.floorLevel, 1.5);
         this.fx.burst(pr.x, 0.8, pr.z, 0xffd040, 25, 5, 0.7);

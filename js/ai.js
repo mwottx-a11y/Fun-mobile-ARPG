@@ -12,9 +12,9 @@ const barGeo = new THREE.PlaneGeometry(1, 0.13).translate(0.5, 0, 0);
 const barBg = new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.6, depthWrite: false });
 const barFill = { 0: new THREE.MeshBasicMaterial({ color: 0xe03030, depthWrite: false }), 1: new THREE.MeshBasicMaterial({ color: 0x4a8cff, depthWrite: false }), 2: new THREE.MeshBasicMaterial({ color: 0xffd040, depthWrite: false }) };
 
-export function createEnemy(G, archId, x, z, { elite = 0, mods = [], boss = false, minionOf = null } = {}) {
+export function createEnemy(G, archId, x, z, { elite = 0, mods = [], boss = false, minionOf = null, theme = G.fate.themeFor(), mesh: custom = null, name: called = null, size = 1, body = 'brute' } = {}) {
   const def = ARCHETYPES[archId];
-  const theme = G.theme, lvl = G.floorLevel;
+  const lvl = G.floorLevel;
   let hp = 22 * monsterHpPower(lvl) * def.hp;
   let dmg = monsterDamage(lvl) * def.dmg;
   let scale = 1, speed = def.speed;
@@ -25,7 +25,10 @@ export function createEnemy(G, archId, x, z, { elite = 0, mods = [], boss = fals
   if (modSet.has('huge')) { hp *= 1.8; dmg *= 1.2; scale *= 1.35; }
   if (modSet.has('mighty')) dmg *= 1.5;
   if (modSet.has('fast')) speed *= 1.4;
-  const mesh = buildMonster(boss ? 'brute' : archId, theme, boss);
+  const T = G.fate.tune({ boss });
+  hp *= T.hp; dmg *= T.dmg; speed *= T.speed; scale *= T.scale * size;
+  const mesh = custom || buildMonster(boss ? body : archId, theme, boss && body === 'brute');
+  if (boss && body !== 'brute') scale *= 1.2;
   mesh.scale.setScalar(scale);
   mesh.position.set(x, 0, z);
   if (elite || boss) {
@@ -44,7 +47,7 @@ export function createEnemy(G, archId, x, z, { elite = 0, mods = [], boss = fals
   mesh.add(bar);
   G.scene.add(mesh);
 
-  const name = boss ? theme.boss : (elite ? [...modSet].map((m) => ELITE_MODS.find((x) => x.id === m).name).join(' ') + ' ' : '') + theme.names[archId];
+  const name = called || (boss ? theme.boss : (elite ? [...modSet].map((m) => ELITE_MODS.find((x) => x.id === m).name).join(' ') + ' ' : '') + theme.names[archId]);
   const elem = archId === 'caster' ? theme.casterElem : archId === 'bomber' ? (theme.elem === 'phys' ? 'fire' : theme.elem) : theme.elem;
   const e = {
     arch: archId, def, name, pos: mesh.position, mesh, bar, barFill: fill, radius: def.size * scale, scale,
@@ -56,6 +59,7 @@ export function createEnemy(G, archId, x, z, { elite = 0, mods = [], boss = fals
     abilities: boss ? shuffle([...BOSS_ABILITIES]).slice(0, 3) : null, abilT: 4, phase: 1,
   };
   G.enemies.push(e);
+  G.fate.joined(e);
   return e;
 }
 
@@ -66,6 +70,7 @@ const atk = (e, mult = 1) => e.dmg * mult * (e.mods.has('berserk') && e.hp < e.m
 
 function hurtTarget(G, e, tgt, dmg, elem) {
   if (tgt === G.player) hurtPlayer(G, dmg, elem, e, e.level);
+  else if (tgt.def) G.fate.raw(tgt, dmg * 2, 'phys', true); // civil war
   else G.hurtMinion(tgt, dmg);
 }
 
@@ -80,12 +85,16 @@ export function updateEnemy(G, e, dt) {
   if (e.hp < e.maxHp && !e.boss) { e.bar.visible = true; e.barFill.scale.x = Math.max(0.001, e.hp / e.maxHp); e.bar.quaternion.copy(e.mesh.quaternion).invert().multiply(G.camera.quaternion); }
   if (e.mods.has('regen') && e.hp < e.maxHp) e.hp = Math.min(e.maxHp, e.hp + e.maxHp * 0.015 * dt);
 
+  if (G.fate.special(e, dt) || e.dead) return;
+
   // target selection: player or nearest minion
   e.retarget -= dt;
   if (e.retarget <= 0 || !e.target || e.target.dead) {
     e.retarget = 0.5;
     let best = p.dead ? null : p, bd = p.dead ? Infinity : dist2(e.pos.x, e.pos.z, p.pos.x, p.pos.z);
     for (const m of G.minions) { const d = dist2(e.pos.x, e.pos.z, m.pos.x, m.pos.z) * 1.4; if (d < bd) { bd = d; best = m; } }
+    const foe = G.fate.foeOf(e);
+    if (foe && dist2(e.pos.x, e.pos.z, foe.pos.x, foe.pos.z) < bd) best = foe;
     e.target = best;
   }
   const tgt = e.target;
@@ -299,6 +308,24 @@ function bossTick(G, e, tgt, d, dt, slow) {
         });
         e.state = 'cast'; e.t = 2; break;
       }
+      case 'cross': {
+        // four arms of explosions marching outward
+        const turn = rand(0, Math.PI / 2), arms = enraged ? 6 : 4;
+        for (let k = 1; k <= 5; k++) for (let s = 0; s < arms; s++) { const a = turn + (s / arms) * Math.PI * 2; G.enemyAoe(e.pos.x + Math.sin(a) * k * 2.4, e.pos.z + Math.cos(a) * k * 2.4, 1.5, e.dmg * 0.9, el, 0.8 + k * 0.22, e); }
+        e.state = 'cast'; e.t = 1.6; break;
+      }
+      case 'ambush': {
+        // vanish, then land where you are standing
+        const x = tgt.pos.x, z = tgt.pos.z;
+        G.fx.burst(e.pos.x, 1.5, e.pos.z, col, 40, 7, 0.7); G.enemyAoe(x, z, 3.6, e.dmg * 1.3, el, 1.1, e); G.fx.emote(e.pos.x, 4, e.pos.z, 'Peekaboo!', 'line');
+        e.state = 'windup'; e.t = 1.1;
+        e.pending = () => { if (G.fits(x, z, 0.8)) { e.pos.x = x; e.pos.z = z; } G.fx.burst(x, 1.5, z, col, 40, 7, 0.7); G.shake(0.4); };
+        break;
+      }
+      case 'ripple':
+        // closing rings of blasts: stand in the gap
+        for (let k = 0; k < (enraged ? 3 : 2); k++) { const gap = rand(0, Math.PI * 2), r = 3 + k * 2.8, n = 8 + k * 4; for (let i = 0; i < n; i++) { const a = gap + ((i + 1.5) / (n + 2)) * Math.PI * 2; G.enemyAoe(e.pos.x + Math.sin(a) * r, e.pos.z + Math.cos(a) * r, 1.35, e.dmg * 0.8, el, 0.9 + k * 0.5, e); } }
+        e.state = 'cast'; e.t = 1.5; break;
     }
     return;
   }

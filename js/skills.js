@@ -65,8 +65,9 @@ export function castSkill(G, idx, target) {
   const rank = G.hero.skillRanks[idx] || 1;
   const aoe = 1 + s.aoe / 100;
   const color = ELEM_COLORS[sk.elem || 'phys'];
-  const step = idx > 0 ? comboStep(G, idx) : 0;
-  const base = { mult: sk.mult * (1 + 0.08 * step), elem: sk.elem, skill: sk.id, isBasic: idx === 0, status: sk.status, statusChance: sk.statusChance, rank, bleedAmp: F.bleedAmp };
+  const echo = G.echo || 0; // Shadow Twin repeat: weaker, and it never touches the combo chain
+  const step = idx > 0 && !echo ? comboStep(G, idx) : 0;
+  const base = { mult: (echo || 1) * sk.mult * (1 + 0.08 * step), elem: sk.elem, skill: sk.id, isBasic: idx === 0, status: sk.status, statusChance: sk.statusChance, rank, bleedAmp: F.bleedAmp };
   if (step > 0) {
     p.mana = Math.min(s.maxMana, p.mana + skillCost(G, sk) * 0.06 * step);
     G.ui.comboPop(p.combo);

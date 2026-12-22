@@ -1,6 +1,5 @@
 // Procedural dungeon layout: rooms + wide corridors on a tile grid.
 import { randi, rand, pick, shuffle, chance } from './util.js';
-import { themeForFloor } from './data/enemies.js';
 
 // Themes whose rooms are eroded into natural caverns instead of built masonry.
 export const ORGANIC = new Set(['caves', 'nest', 'frozen', 'swamp']);
@@ -8,19 +7,72 @@ export const ORGANIC = new Set(['caves', 'nest', 'frozen', 'swamp']);
 export const TS = 2; // world units per tile
 export const WALL = 0, FLOOR = 1;
 
-export function generateDungeon(floor) {
-  const isBoss = floor % 5 === 0;
-  const W = isBoss ? 44 : 56 + Math.min(20, Math.floor(floor / 4) * 2), H = W;
-  const grid = new Uint8Array(W * H);
+// Scatter non-overlapping rooms of the given size range.
+function scatter(W, H, target, min, max, gap) {
   const rooms = [];
-  const target = isBoss ? 5 : randi(9, 13);
-  let tries = 0;
-  while (rooms.length < target && tries++ < 600) {
-    const w = randi(6, 12), h = randi(6, 12);
+  for (let tries = 0; rooms.length < target && tries < 900; tries++) {
+    const w = randi(min, max), h = randi(min, max);
     const x = randi(2, W - w - 3), y = randi(2, H - h - 3);
-    if (rooms.some((r) => x < r.x + r.w + 3 && x + w + 3 > r.x && y < r.y + r.h + 3 && y + h + 3 > r.y)) continue;
-    rooms.push({ x, y, w, h, cx: Math.floor(x + w / 2), cy: Math.floor(y + h / 2) });
+    if (rooms.some((r) => x < r.x + r.w + gap && x + w + gap > r.x && y < r.y + r.h + gap && y + h + gap > r.y)) continue;
+    rooms.push(room(x, y, w, h));
   }
+  return rooms;
+}
+const room = (x, y, w, h) => ({ x, y, w, h, cx: Math.floor(x + w / 2), cy: Math.floor(y + h / 2) });
+const gap2 = (a, b) => (a.cx - b.cx) ** 2 + (a.cy - b.cy) ** 2;
+// Shortest set of corridors joining every room, plus a few extra links so there are loops.
+function joinNearest(rooms, extra) {
+  const inTree = [rooms[0]], rest = rooms.slice(1), edges = [];
+  while (rest.length) {
+    let best = null, bd = Infinity;
+    for (const a of inTree) for (const b of rest) { const d = gap2(a, b); if (d < bd) { bd = d; best = [a, b]; } }
+    edges.push(best); inTree.push(best[1]); rest.splice(rest.indexOf(best[1]), 1);
+  }
+  for (let i = 0; i < extra; i++) { const a = pick(rooms), near = rooms.filter((r) => r !== a).sort((p, q) => gap2(a, p) - gap2(a, q)); edges.push([a, near[randi(0, Math.min(2, near.length - 1))]]); }
+  return edges;
+}
+
+// Overall floor plans, so floors differ in shape as well as in dressing.
+function planRooms(layout, W, H) {
+  if (layout === 'warren') { const rooms = scatter(W, H, 22, 4, 6, 2); return { rooms, edges: joinNearest(rooms, 6) }; }          // a rabbit hole of tiny dens
+  if (layout === 'expanse') { const rooms = scatter(W, H, 6, 14, 18, 2); return { rooms, edges: joinNearest(rooms, 2) }; }         // a few vast halls
+  if (layout === 'citadel') {                                                                                                  // a grid of chambers
+    const cols = 4, rows = 4, cw = Math.floor((W - 4) / cols), ch = Math.floor((H - 4) / rows), grid = [], edges = [];
+    for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) { const w = randi(7, cw - 3), h = randi(7, ch - 3); grid.push(room(2 + i * cw + randi(0, cw - w - 2), 2 + j * ch + randi(0, ch - h - 2), w, h)); }
+    const rooms = grid.filter((r, k) => k === 0 || chance(0.88));
+    for (const e of joinNearest(rooms, 7)) edges.push(e);
+    return { rooms, edges };
+  }
+  if (layout === 'ring') {                                                                                                     // a loop around a central hub
+    const n = 9, rooms = [], edges = [], R = W * 0.36;
+    for (let i = 0; i < n; i++) { const a = (i / n) * Math.PI * 2, w = randi(7, 9), h = randi(7, 9); rooms.push(room(Math.round(W / 2 + Math.cos(a) * R - w / 2), Math.round(H / 2 + Math.sin(a) * R - h / 2), w, h)); }
+    const hub = room(Math.floor(W / 2) - 6, Math.floor(H / 2) - 6, 12, 12);
+    for (let i = 0; i < n; i++) edges.push([rooms[i], rooms[(i + 1) % n]]);
+    for (const i of shuffle([...rooms]).slice(0, 3)) edges.push([hub, i]);
+    rooms.push(hub);
+    return { rooms, edges };
+  }
+  if (layout === 'spine') {                                                                                                    // one long boulevard with doors off it
+    const y = Math.floor(H / 2) - 3, seg = Math.floor((W - 6) / 4), hall = [], rooms = [], edges = [];
+    for (let i = 0; i < 4; i++) hall.push(room(3 + i * seg, y, seg, 7));
+    for (let i = 1; i < 4; i++) edges.push([hall[i - 1], hall[i]]);
+    for (const h of hall) for (const up of [true, false]) {
+      if (chance(0.12)) continue;
+      const w = randi(8, seg - 2), d = randi(8, 13), x = h.x + randi(0, seg - w);
+      const r = room(x, up ? y - 3 - d : y + 10, w, d); rooms.push(r); edges.push([r, h]);
+    }
+    return { rooms: [...rooms, ...hall], edges };
+  }
+  return null;
+}
+
+export function generateDungeon(floor, theme, layout = 'rooms') {
+  const isBoss = floor % 5 === 0;
+  const planned = isBoss || layout === 'rooms' ? null : true;
+  const W = isBoss ? 44 : planned ? 62 : 56 + Math.min(20, Math.floor(floor / 4) * 2), H = W;
+  const grid = new Uint8Array(W * H);
+  const plan = planned ? planRooms(layout, W, H) : null;
+  const rooms = plan ? plan.rooms : scatter(W, H, isBoss ? 5 : randi(9, 13), 6, 12, 3);
   if (isBoss && rooms.length) {
     // enlarge the last room into a boss arena
     const r = rooms[rooms.length - 1];
@@ -28,7 +80,7 @@ export function generateDungeon(floor) {
     r.w = Math.max(r.w, nw); r.h = Math.max(r.h, nh); r.cx = Math.floor(r.x + r.w / 2); r.cy = Math.floor(r.y + r.h / 2);
   }
   const set = (x, y) => { if (x > 1 && y > 1 && x < W - 2 && y < H - 2) grid[y * W + x] = FLOOR; };
-  const theme = themeForFloor(floor), organic = ORGANIC.has(theme.id);
+  const organic = ORGANIC.has(theme.id);
   for (const r of rooms) {
     // built themes mix rectangular halls with round chambers
     r.round = !organic && !isBoss && chance(0.25) && r.w >= 7 && r.h >= 7;
@@ -47,8 +99,11 @@ export function generateDungeon(floor) {
     const stepY = () => { while (y !== b.cy) { y += Math.sign(b.cy - y); set(x, y); set(x + 1, y); } };
     if (horizFirst) { stepX(); stepY(); } else { stepY(); stepX(); }
   };
-  for (let i = 1; i < order.length; i++) carve(order[i - 1], order[i]);
-  for (let i = 0; i < Math.floor(order.length / 3); i++) carve(pick(order), pick(order));
+  if (plan) for (const [a, b] of plan.edges) carve(a, b);
+  else {
+    for (let i = 1; i < order.length; i++) carve(order[i - 1], order[i]);
+    for (let i = 0; i < Math.floor(order.length / 3); i++) carve(pick(order), pick(order));
+  }
 
   if (organic) {
     // erode room borders into ragged caverns, then fill pockets that are mostly open
@@ -95,7 +150,8 @@ export function generateDungeon(floor) {
     for (let y = r.y - 2; y < r.y + r.h + 2; y++) for (let x = r.x - 2; x < r.x + r.w + 2; x++)
       if (x >= 0 && y >= 0 && x < W && y < H && grid[y * W + x] === FLOOR) roomOf[y * W + x] = i;
   });
-  const d = { W, H, grid, rooms, roomOf, start, end: far, isBoss, floor, organic, explored: new Uint8Array(W * H) };
+  const d = { W, H, grid, rooms, roomOf, start, end: far, isBoss, floor, layout, organic, explored: new Uint8Array(W * H) };
+  d.connected = distMap.reduce((a, v) => a + (v >= 0 ? 1 : 0), 0) === grid.reduce((a, v) => a + (v === FLOOR ? 1 : 0), 0) && far !== start;
   d.isFloor = (tx, ty) => tx >= 0 && ty >= 0 && tx < W && ty < H && grid[ty * W + tx] === FLOOR;
   d.walkable = (x, z) => d.isFloor(Math.floor(x / TS), Math.floor(z / TS));
   d.tileCenter = (tx, ty) => [(tx + 0.5) * TS, (ty + 0.5) * TS];

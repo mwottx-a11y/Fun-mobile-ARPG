@@ -37,11 +37,10 @@ export const THEMES = [
     names: { grunt: 'Void Stalker', runner: 'Shade', archer: 'Void Seer', caster: 'Abyssal Priest', brute: 'Void Behemoth', swarmer: 'Mindling', bomber: 'Rift Bloat', charger: 'Nightmare' },
     boss: 'Herald of the Void' },
 ];
-// Each theme lasts 5 floors, then the next one (cycling forever, with an "Ascended" prefix on later loops).
-export function themeForFloor(floor) {
-  const idx = Math.floor((floor - 1) / 5);
-  const t = THEMES[idx % THEMES.length];
-  const loop = Math.floor(idx / THEMES.length);
+// Which theme a floor uses is decided by the delve (see fate.js). Past floor 40 names gain an "Ascended" prefix.
+export const themeById = (id) => THEMES.find((t) => t.id === id) || THEMES[0];
+export function floorTheme(id, floor) {
+  const t = themeById(id), loop = Math.floor((floor - 1) / 40);
   return { ...t, loop, displayName: (loop ? ['Ascended ', 'Mythic ', 'Eternal ', 'Primal '][Math.min(loop - 1, 3)] + (loop > 4 ? `${loop} ` : '') : '') + t.name };
 }
 
@@ -60,4 +59,4 @@ export const ELITE_MODS = [
   { id: 'summoner', name: 'Summoner', desc: 'calls minions' },
 ];
 
-export const BOSS_ABILITIES = ['slam', 'ring', 'summon', 'charge', 'rain', 'beam'];
+export const BOSS_ABILITIES = ['slam', 'ring', 'summon', 'charge', 'rain', 'beam', 'cross', 'ambush', 'ripple'];

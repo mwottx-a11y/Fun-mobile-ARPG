@@ -11,6 +11,7 @@ import { fmt, pick, clamp, power } from './util.js';
 // Respecs are meant to be nearly free: about one gold pile at your level.
 export const respecCost = (lvl) => Math.round(power(lvl) * 10);
 import { INV_SIZE } from './game.js';
+import { boonById, twistById, curseById } from './data/fates.js';
 import { frameImage, cartoucheImage } from './frame.js';
 import { setMuted, sfx } from './sfx.js';
 import { buyPrice, sellPrice, gamblePrice, potionPrice, refreshPrice, ensureShop, rollStock, gambleItem, GAMBLE_SLOTS } from './shop.js';
@@ -83,6 +84,7 @@ export class UI {
     $('#sheet-bg').onclick = () => this.closeSheet();
     addEventListener('keydown', (e) => {
       if (!this.game || !this.game.running) return;
+      if (this.choosing) { const b = document.querySelectorAll('#choice .fate-card')[+e.key - 1]; if (b) b.click(); return; }
       if (e.code === 'KeyI' && e.shiftKey || e.code === 'KeyB') this.toggleMenu('gear');
       if (e.code === 'KeyC') this.toggleMenu('hero');
       if (e.code === 'KeyT') this.toggleMenu('skills');
@@ -128,7 +130,27 @@ export class UI {
     }
   }
 
-  hideAll() { for (const s of document.querySelectorAll('.screen')) s.hidden = true; $('#hud').hidden = true; $('#menu').hidden = true; this.closeSheet(); }
+  // A pausing pick-one screen: boons, doors, wells and bad ideas.
+  // extra: [[label, fn]]; an fn that returns true has already replaced this screen.
+  choose({ title, sub, cards, onPick, extra = [] }) {
+    const g = this.game, wrap = $('#choice'), opened = performance.now();
+    this.choosing = true; g.paused = true; g.input.held.fill(false);
+    if (!$('#menu').hidden) { $('#menu').hidden = true; this.closeSheet(); }
+    const done = (fn) => {
+      if (performance.now() - opened < 350) return; // a thumb still mashing Attack shouldn't choose for you
+      this.choosing = false; wrap.hidden = true; g.paused = false; g.clock.getDelta();
+      fn();
+    };
+    wrap.innerHTML = '';
+    wrap.append(h('div', { class: 'choice-in' }, h('h2', {}, title), h('p', { class: 'muted' }, sub || ''),
+      h('div', { class: 'fate-cards' }, cards.map((c, i) => h('button', { class: 'fate-card', style: `--c:${c.color || '#e8b84a'};animation-delay:${i * 70}ms`, onclick: () => done(() => onPick(i)) },
+        h('span', { class: 'fate-icon' }, c.icon),
+        h('span', { class: 'fate-text' }, h('small', { class: 'fate-tag' }, c.tag || '', c.pips ? h('i', {}, ' ' + '💀'.repeat(c.pips)) : null), h('b', {}, c.name), h('span', { class: 'fate-desc' }, c.desc), c.foot ? h('em', {}, c.foot) : null)))),
+      extra.length ? h('div', { class: 'row choice-extra' }, extra.map(([label, fn]) => h('button', { class: 'btn', onclick: () => done(fn) }, label))) : null));
+    wrap.hidden = false; wrap.scrollTop = 0;
+  }
+
+  hideAll() { this.choosing = false; $('#choice').hidden = true; for (const s of document.querySelectorAll('.screen')) s.hidden = true; $('#hud').hidden = true; $('#menu').hidden = true; this.closeSheet(); }
 
   showCreate() {
     this.hideAll();
@@ -206,7 +228,7 @@ export class UI {
     set('pot', hero.potions, (v) => { $('#pot-count').textContent = v; $('#btn-potion').classList.toggle('empty', v <= 0); });
     set('lowhp', p.hp < s.maxHp * 0.3, (v) => $('#vignette').classList.toggle('low', v));
     set('merchant', !!g.nearMerchant, (v) => { $('#trade').hidden = !v; document.querySelector('#menu-tabs [data-tab=shop]').hidden = !v; });
-    set('stairs', !!g.nearStairs, (v) => { $('#descend').hidden = !v; $('#descend').textContent = `⬇ Descend to Floor ${hero.floor + 1}`; });
+    set('stairs', !!g.nearStairs, (v) => { $('#descend').hidden = !v; $('#descend').textContent = `⬇ Onward to Floor ${hero.floor + 1}`; });
     // skills
     for (let i = 0; i < 5; i++) {
       const b = document.querySelector(`#actions .s${i}`);
@@ -224,6 +246,8 @@ export class UI {
     set('buffs', bkey, () => {
       $('#buffs').innerHTML = p.buffs.map((b) => `<span class="buff" title="${esc(b.name)}">${b.icon || '✦'}<small>${Math.ceil(b.t)}</small></span>`).join('') + (p.souls ? `<span class="buff">👻<small>${p.souls}</small></span>` : '');
     });
+    const run = hero.delve;
+    set('boons', run ? JSON.stringify(run.boons) + run.curses : '', () => { $('#boons').innerHTML = !run ? '' : Object.entries(run.boons).map(([k, n]) => `<span>${boonById(k).icon}${n > 1 ? `<small>${n}</small>` : ''}</span>`).join('') + run.curses.map((c) => `<span class="bad">${curseById(c).icon}</span>`).join(''); });
     // boss
     if (g.boss && !g.boss.dead && g.boss.aggro) this.bossBar(g.boss); else if (c.boss) this.bossBar(null);
     $('#vignette').classList.toggle('hit', p.hurtFlash > 0);
@@ -265,7 +289,7 @@ export class UI {
       dot(e.pos.x, e.pos.z, e.boss ? '#ff8020' : e.elite === 2 ? '#ffd040' : e.elite ? '#4a8cff' : '#e03030', e.boss ? 4 : e.elite ? 2.5 : 1.6);
     }
     for (const dr of g.drops) if (dr.item && rarityIndex(dr.item.rarity) >= 2) dot(dr.pos.x, dr.pos.z, rarity(dr.item).color, 2);
-    for (const pr of g.props) if (!pr.used && pr.kind !== 'pot') { const tx = Math.floor(pr.x / 2), ty = Math.floor(pr.z / 2); if (d.explored[ty * d.W + tx]) dot(pr.x, pr.z, pr.kind === 'chest' ? '#d0a040' : '#c060ff', 2.2); }
+    for (const pr of g.props) if (!pr.used && pr.kind !== 'pot') { const tx = Math.floor(pr.x / 2), ty = Math.floor(pr.z / 2); if (d.explored[ty * d.W + tx]) dot(pr.x, pr.z, pr.kind === 'event' ? pr.color : pr.kind === 'chest' ? '#d0a040' : '#c060ff', pr.kind === 'event' && pr.color !== '#d0a040' ? 3 : 2.2); }
     if (g.merchant) dot(g.merchant.x, g.merchant.z, '#ffd040', 3.5);
     const sp = g.world.stairsPos, stx = Math.floor(sp.x / 2), sty = Math.floor(sp.z / 2);
     if (g.world.stairs.visible && d.explored[sty * d.W + stx]) dot(sp.x, sp.z, '#60a0ff', 3.5);
@@ -273,9 +297,10 @@ export class UI {
   }
 
   onFloorLoaded(floor, theme, isBoss) {
-    $('#floor-label').textContent = `F${floor} · ${theme.displayName}`;
+    const run = this.game.hero.delve, tw = twistById(run.now.twist);
+    $('#floor-label').textContent = `F${floor} · ${theme.displayName} ${tw.id === 'calm' ? '' : tw.icon}`;
     const b = $('#banner');
-    b.innerHTML = `<small>Floor ${floor}</small><b>${esc(theme.displayName)}</b>${isBoss ? `<em>⚠ ${esc(theme.boss)} awaits</em>` : ''}`;
+    b.innerHTML = `<small>Floor ${floor}</small><b>${esc(theme.displayName)}</b>${tw.id === 'calm' ? '' : `<strong>${tw.icon} ${esc(tw.name)}</strong><span>${esc(tw.desc)}</span>`}${isBoss ? `<em>⚠ ${esc(this.game.boss ? this.game.boss.name : theme.boss)} awaits</em>` : ''}`;
     b.classList.remove('show'); void b.offsetWidth; b.classList.add('show');
     this.bossBar(null);
     $('#descend').hidden = true; this.hudCache.stairs = false;
@@ -316,22 +341,25 @@ export class UI {
     this.comboTimer = setTimeout(() => { el.hidden = true; }, 3000);
   }
 
-  showDeath(lost) {
+  showDeath(lost, run) {
     const g = this.game, hero = g.hero;
     const cp = Math.max(1, Math.floor((hero.floor - 1) / 5) * 5 + 1);
     const d = $('#screen-death');
     d.hidden = false;
     $('#death-info').textContent = `Slain on floor ${hero.floor}. You dropped ${fmt(lost)} gold.`;
+    const picks = Object.entries(run.boons);
+    $('#death-run').innerHTML = `<h3>${esc(run.name)}</h3><p>${run.floors} floor${run.floors === 1 ? '' : 's'} · ${fmt(run.kills)} kill${run.kills === 1 ? '' : 's'} · ${run.mins} min${run.record ? ' · <b>Your longest delve yet!</b>' : ''}</p>${run.by ? `<p>Undone by ${esc(run.by)}, who will be insufferable about it.</p>` : ''}${picks.length ? `<div class="run-boons">${picks.map(([k, n]) => `<span>${boonById(k).icon} ${esc(boonById(k).name)}${n > 1 ? ` ×${n}` : ''}</span>`).join('')}</div>` : ''}<p class="muted">Boons and curses end with the delve. Your level, gear and gold are yours to keep.</p>`;
     const btns = $('#death-btns'); btns.innerHTML = '';
-    btns.append(h('button', { class: 'btn primary', onclick: () => { d.hidden = true; g.respawn(hero.floor); } }, `Retry Floor ${hero.floor}`));
+    btns.append(h('button', { class: 'btn primary', onclick: () => { d.hidden = true; g.respawn(hero.floor); } }, `New delve from Floor ${hero.floor}`));
     if (cp !== hero.floor) btns.append(h('button', { class: 'btn', onclick: () => { d.hidden = true; g.respawn(cp); } }, `Checkpoint: Floor ${cp}`));
-    btns.append(h('button', { class: 'btn', onclick: () => { d.hidden = true; this.openMenu('gear'); g.respawn(hero.floor); } }, 'Retry & manage gear'));
+    btns.append(h('button', { class: 'btn', onclick: () => { d.hidden = true; g.respawn(hero.floor); if (this.choosing) { $('#choice').hidden = true; this.choosing = false; } this.openMenu('gear'); } }, 'Sort out my gear first'));
   }
 
   // ---------------- menu ----------------
   toggleMenu(tab) { if ($('#menu').hidden) this.openMenu(tab); else this.closeMenu(); }
   openMenu(tab) {
     const g = this.game;
+    if (this.choosing) return;
     if (tab === 'shop' && !g.nearMerchant) tab = 'gear';
     this.menuTab = tab;
     g.paused = true;
@@ -341,8 +369,10 @@ export class UI {
   }
   closeMenu() {
     $('#menu').hidden = true; this.closeSheet();
-    if (this.game) { this.game.paused = false; this.game.recompute(); this.game.clock.getDelta(); saveHero(this.game.hero); }
+    if (this.game) { this.game.paused = !!this.choosing; this.game.recompute(); this.game.clock.getDelta(); saveHero(this.game.hero); }
     this.markAlerts();
+    // boon picks still owed (say, after sorting gear on respawn)
+    if (this.game && this.game.running && !this.choosing && !this.game.player.dead && this.game.hero.delve && this.game.hero.delve.pending) this.game.fate.drafts();
   }
   renderMenu() {
     const body = $('#menu-body');
@@ -358,6 +388,15 @@ export class UI {
       h('span', { class: 'big-icon' }, r.icon + c.icon),
       h('div', {}, h('b', {}, hero.name), h('div', {}, `Level ${hero.level} ${r.name} ${c.name}`),
         h('small', { class: 'muted' }, `XP ${fmt(hero.xp)} / ${fmt(xpToNext(hero.level))} · Deepest floor ${hero.maxFloor} · ${fmt(hero.kills || 0)} kills · ${Math.floor((hero.playTime || 0) / 60)} min`))));
+    const run = hero.delve;
+    if (run) {
+      const tw = twistById(run.now.twist), list = Object.entries(run.boons);
+      body.append(h('div', { class: 'section' }, h('h3', {}, run.name), h('p', { class: 'muted small' }, `Began on floor ${run.from} · ${run.rerolls} reroll${run.rerolls === 1 ? '' : 's'} left · best delve ${hero.bestDelve || 0} floors`),
+        h('p', { class: 'small' }, `${tw.icon} This floor: ${tw.name}. ${tw.desc}`),
+        list.map(([k, n]) => { const b = boonById(k); return h('div', { class: 'boon-row' }, h('span', {}, b.icon), h('div', {}, h('b', {}, b.name + (n > 1 ? ` ×${n}` : '')), h('small', { class: 'muted' }, b.desc(n)))); }),
+        run.curses.map((k) => { const c = curseById(k); return h('div', { class: 'boon-row bad' }, h('span', {}, c.icon), h('div', {}, h('b', {}, c.name), h('small', { class: 'muted' }, c.desc))); }),
+        list.length ? null : h('p', { class: 'muted small' }, 'No boons yet.')));
+    }
     const pts = h('div', { class: 'section' }, h('p', { class: 'muted small' }, 'Equipment requires attributes. Only your own attributes count (the big number); gear bonuses are shown in green.'), h('h3', {}, `Attributes `, hero.statPoints ? h('span', { class: 'pill' }, `${hero.statPoints} points`) : null));
     for (const k of PRIMS) {
       const add = (n) => { n = Math.min(n, hero.statPoints); if (n <= 0) return; hero.alloc[k] = (hero.alloc[k] || 0) + n; hero.statPoints -= n; g.recompute(); this.renderMenu(); };
@@ -750,9 +789,9 @@ export class UI {
       tog('Sound effects', 'sound', () => setMuted(!st.sound)));
     body.append(sec);
 
-    const wp = h('div', { class: 'section' }, h('h3', {}, '🌀 Waypoints'), h('p', { class: 'muted small' }, 'Every 5th floor is guarded by a boss. Waypoints unlock at the floor after each boss.'));
+    const wp = h('div', { class: 'section' }, h('h3', {}, '🌀 Waypoints'), h('p', { class: 'muted small' }, 'Every 5th floor is guarded by a boss. Waypoints unlock at the floor after each boss. Travelling starts a new delve: your current boons end.'));
     const row = h('div', { class: 'row wrap' });
-    for (let f = 1; f <= hero.maxFloor; f += 5) row.append(h('button', { class: 'btn small' + (f === hero.floor ? ' primary' : ''), onclick: () => { if (g.player.dead) return this.toast('You are dead', 'warn'); this.closeMenu(); g.loadFloor(f); } }, `Floor ${f}`));
+    for (let f = 1; f <= hero.maxFloor; f += 5) row.append(h('button', { class: 'btn small' + (f === hero.floor ? ' primary' : ''), onclick: (ev) => { if (g.player.dead) return this.toast('You are dead', 'warn'); confirmTap(ev.currentTarget, 'End this delve?', () => { this.closeMenu(); g.fate.end(); g.fate.begin(f); g.loadFloor(f); }); } }, `Floor ${f}`));
     wp.append(row);
     body.append(wp);
     body.append(h('div', { class: 'section' },

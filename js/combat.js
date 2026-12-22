@@ -28,6 +28,7 @@ export function playerHit(G, e, opts) {
   if (e.st.shock > 0) dmg *= 1.25;
   if (e.st.freeze > 0 && s.powers.has('frostbound')) dmg *= 1.4;
   if (e.mods && e.mods.has('shielded')) dmg *= 0.5;
+  dmg *= G.fate.damageMult(e, opts);
   const crit = chance(s.critChance / 100);
   if (crit) dmg *= 1 + s.critDmg / 100;
   dmg = Math.max(1, dmg);
@@ -69,6 +70,7 @@ export function playerHit(G, e, opts) {
       G.schedule(0.01, () => G.aoePlayer(e.pos.x, e.pos.z, 3, { mult: 0.8, elem: 'cold', status: 'chill', proc: true }));
     }
   }
+  G.fate.onHit(e, opts, dmg);
   if (e.hp <= 0) killEnemy(G, e);
   return dmg;
 }
@@ -120,10 +122,11 @@ export function healPlayer(G, amount, silent = false) {
 
 export function killEnemy(G, e) {
   if (e.dead) return;
+  const over = -e.hp;
   e.dead = true; e.hp = 0;
   sfx('kill');
   const s = G.stats, p = G.player;
-  G.onEnemyKilled(e);
+  G.onEnemyKilled(e, over);
   if (e.suicide) return;
   if (s.lifeOnKill > 0) healPlayer(G, s.lifeOnKill, true);
   if (s.manaOnKill > 0) p.mana = Math.min(s.maxMana, p.mana + s.manaOnKill);
@@ -148,6 +151,7 @@ export function hurtPlayer(G, amount, elem, src = null, lvl = G.floorLevel) {
   const p = G.player, s = G.stats;
   if (p.dead || p.invuln > 0 || G.godMode) return 0;
   if (chance(dodgeChance(s.evasion, lvl))) { G.fx.text(p.pos.x, 2.2, p.pos.z, 'Dodge', 'dodge'); return 0; }
+  if (G.fate.block()) return 0;
   let dmg = amount;
   let blocked = false;
   if (chance(s.block / 100)) {
@@ -168,6 +172,7 @@ export function hurtPlayer(G, amount, elem, src = null, lvl = G.floorLevel) {
   if (dmg > s.maxHp * 0.08) G.vibrate(25);
   G.fx.text(p.pos.x, 2.3, p.pos.z, (blocked ? '🛡' : '') + fmt(dmg), 'hurt');
   G.ui.hurtVignette();
+  G.fate.onHurt(src);
   if (src && !src.dead && s.thorns > 0 && dist2(src.pos.x, src.pos.z, p.pos.x, p.pos.z) < 12) {
     const th = s.thorns;
     src.hp -= th;

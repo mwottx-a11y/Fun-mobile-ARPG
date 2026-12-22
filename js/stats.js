@@ -1,4 +1,5 @@
 // Stat aggregation: race + class + level + allocated points + gear + buffs -> final stats.
+import { delveMods } from './data/fates.js';
 import { classById } from './data/classes.js';
 import { raceById } from './data/races.js';
 import { powerById, REQ_SHARES, rarityIndex } from './data/items.js';
@@ -111,6 +112,7 @@ export function computeStats(hero, buffs = [], runtime = {}) {
     if (slot === 'weapon') weapon = it;
   }
   for (const b of buffs) if (b.mods) add(b.mods, b.scale || 1);
+  delveMods(hero, add);
   if (m.allStats) for (const k of PRIMS) m[k] += m.allStats;
   for (const k of PRIMS) m[k] = Math.max(0, m[k]);
 

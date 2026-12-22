@@ -304,6 +304,19 @@ export function buildMonster(arch, theme, boss = false) {
   });
 }
 
+// A chicken. Royal ones get a crown and a cape.
+export function buildChicken(royal = false) {
+  return merged('chicken' + royal, (g) => {
+    const w = lambert(royal ? 0xe8b060 : 0xfaf6ea), red = lambert(0xe03030), leg = lambert(0xf0a020);
+    g.add(P(G.sphere(), w, 0.3, 0.28, 0.36, 0, 0.42, 0), P(G.sphere(), w, 0.18, 0.24, 0.18, 0, 0.74, 0.2));
+    for (const s of [-1, 1]) g.add(P(G.sphere(), lambert(dark(royal ? 0xe8b060 : 0xfaf6ea, 0.9)), 0.08, 0.18, 0.24, s * 0.29, 0.44, -0.02), P(G.cyl(), leg, 0.025, 0.22, 0.025, s * 0.1, 0.1, 0), P(G.box(), leg, 0.12, 0.03, 0.16, s * 0.1, 0.015, 0.05));
+    for (let i = 0; i < 3; i++) g.add(P(G.cone(), lambert(royal ? 0x208060 : 0xf0e8d0), 0.07, 0.34, 0.05, (i - 1) * 0.1, 0.62, -0.36, -0.7), P(G.sphere(), red, 0.045, 0.07, 0.05, 0, 0.98, 0.12 + i * 0.07));
+    g.add(P(G.cone(), leg, 0.06, 0.16, 0.06, 0, 0.74, 0.44, Math.PI / 2), P(G.sphere(), red, 0.04, 0.08, 0.04, 0, 0.62, 0.38));
+    eyes(g, { y: 0.82, z: 0.33, sep: 0.1, r: 0.06, angry: royal });
+    if (royal) g.add(P(G.cyl(), lambert(GOLD, 0x403000), 0.12, 0.08, 0.12, 0, 1.06, 0.16), P(G.box(), lambert(0x8020a0), 0.5, 0.5, 0.04, 0, 0.5, -0.32, 0.5));
+  });
+}
+
 export function buildMinion(kind) {
   return merged('minion_' + kind, (g) => {
     if (kind === 'wolf') return hound(g, { head: 'wolf', skin: 0x9a9aa4, cloth: 0x5a5a66, accent: 0x80ffff });
