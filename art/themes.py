@@ -64,7 +64,7 @@ def stone_bridge(m, col, trim=None):
 S, S2, BONE, GOLD, CLOTH = 0x8a8298, 0x6e6680, 0xe6dcc0, 0xd8a840, 0x9a2436
 K = kit('crypt', (0x6a8a4a, 0.42, 1))
 def crypt_cap(m, h=3): 
-    m.box(2.0, 0.5, 0.2, 0, -0.86, h - 0.2, 0xa49cae, 0.05); m.box(2.0, 1.7, 0.22, 0, 0.2, h - 0.3, 0x3a3448, 0.04, cull='bd')
+    m.box(2.0, 0.5, 0.2, 0, -0.86, h - 0.2, 0xa49cae, 0.05); m.box(2.0, 1.7, 0.22, 0, 0.2, h - 0.3, 0x7d758c, 0.04, cull='bd')
 def crypt_foot(m): m.box(2.0, 0.42, 0.26, 0, -0.98, 0, S2, 0.06)
 @K
 def wt0(m): m.bricks(2, 2.85, S, 7, 2.5, alt=0x9c8a8a); crypt_cap(m); crypt_foot(m)
@@ -410,7 +410,7 @@ def seams(m, h=2.9, n=3):
         x = m.r.uniform(-.8, .8); P = [(x, -1.13, h)]
         while P[-1][2] > .3: P.append((max(-.95, min(.95, P[-1][0] + m.r.uniform(-.3, .3))), -1.13, P[-1][2] - m.r.uniform(.25, .5)))
         m.tube(P, .035, LAVA, 4, glow=True, vary=0)
-def hellcap(m, h=3): m.box(2, .5, .22, 0, -.88, h - .22, BRASS, .05); [m.cyl(.13, .01, .5, x, -.9, h, B2, 4) for x in (-.66, 0, .66)]; m.box(2, 1.7, .2, 0, .2, h - .3, 0x241820, .03, cull='bd')
+def hellcap(m, h=3): m.box(2, .5, .22, 0, -.88, h - .22, BRASS, .05); [m.cyl(.13, .01, .5, x, -.9, h, B2, 4) for x in (-.66, 0, .66)]; m.box(2, 1.7, .2, 0, .2, h - .3, 0x5c4856, .03, cull='bd')
 @K
 def wt0(m): m.bricks(2, 2.85, B1, 5, 2, mortar=0xc83a08, bev=.05); hellcap(m)
 @K
@@ -479,7 +479,7 @@ def panel(m, h=2.85, hole=False):
             if hole and j == 1: continue
             m.box(.94, .2, (h / 2 if h > 2 else h) - .08, (i - .5) * .98, -.92, .04 + j * h / 2, N1, .05, cull='b')
     m.box(2, .3, .16, 0, -.98, 0, CU, .04); m.box(2, .3, .14, 0, -.95, h / 2 - .07, CU, .03) if h > 2 else None; rivets(m, 1.9, h / 2 if h > 2 else .1, -1.12)
-def scap(m, h=3): m.box(2.0, .5, .2, 0, -.86, h - .2, CU, .05); m.box(2, 1.7, .2, 0, .2, h - .25, 0x2a3450, .03, cull='bd'); m.box(1.4, .5, .12, 0, .2, h - .06, N1, .04)
+def scap(m, h=3): m.box(2.0, .5, .2, 0, -.86, h - .2, CU, .05); m.box(2, 1.7, .2, 0, .2, h - .25, 0x4c5e88, .03, cull='bd'); m.box(1.4, .5, .12, 0, .2, h - .06, N1, .04)
 def dial(m, x, y, z, r, a=.7): m.cyl(r, r, .1, x, y, z - .05, CU, 14, rx=pi / 2); m.cyl(r * .82, r * .82, .12, x, y, z - .06, 0xfff4d8, 14, rx=pi / 2); m.box(.03, .02, r * .7, x + sin(a) * r * .3, y - .07, z + cos(a) * r * .3 - r * .35, 0xd83030, 0, ry=a)
 def coil(m, x, y, z, s=1):
     with m.at(x, y, z, 0, s): m.lathe([(.34, 0), (.3, .15), (.14, .2), (.14, 1.3)], 0, 0, 0, N2, 10); [m.ring(.2, .045, 0, 0, .3 + i * .12, CU, 12, 5) for i in range(8)]; m.ring(.26, .1, 0, 0, 1.42, 0xa8b0c8, 14, 7); m.ball(.17, 0, 0, 1.62, CY, glow=True)
@@ -604,7 +604,7 @@ def boss(m): # Grandfather Toad
 V1, V2, MAG, TL, AU = 0x6e5ca8, 0x4a3c7c, 0xff50e0, 0x50ffe0, 0xe8b850
 K = kit('abyss', None)
 def runes(m, w, z, y=-1.14, n=5, col=TL): [m.box(m.r.choice((.06, .16)), .04, m.r.choice((.08, .22)), -w / 2 + w * (i + .5) / n, y, z + m.r.uniform(-.04, .04), col, 0, glow=True, vary=0) for i in range(n)]
-def vcap(m, h=3): m.box(2, .5, .2, 0, -.86, h - .2, 0x8a78c8, .05); m.box(2, 1.7, .2, 0, .2, h - .3, 0x241a44, .03, cull='bd')
+def vcap(m, h=3): m.box(2, .5, .2, 0, -.86, h - .2, 0x8a78c8, .05); m.box(2, 1.7, .2, 0, .2, h - .3, 0x5e4e98, .03, cull='bd')
 def tent(m, x, y, z, h, r=.2, col=0xa0409a, lean=.6, a=None):
     a = m.r.uniform(0, 6.28) if a is None else a; dx, dy = cos(a) * lean, sin(a) * lean; P = [(x, y, z), (x + dx * .5, y + dy * .5, z + h * .4), (x + dx * .2, y + dy * .2, z + h * .75), (x - dx * .4, y - dy * .4, z + h)]; m.tube(P, [r, r * .75, r * .45, .01], col, 8)
     for i in range(3): p = P[i]; q = P[i + 1]; m.ball(r * .3, (p[0] + q[0]) / 2, (p[1] + q[1]) / 2 - r * .6, (p[2] + q[2]) / 2, 0xffa0e0, sub=1)

@@ -299,3 +299,10 @@ body.lefty #actions .ico, body.lefty #actions .cdt, body.lefty #actions .lock, b
 .death-wrap { padding-top: 9vh; } #death-run { margin: 14px 0 20px; } #death-run h3 { font-family: Cinzel, serif; font-size: 20px; color: #f0d8b0; margin: 0 0 4px; } #death-run p { margin: 4px 0; }
 .run-boons { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; margin: 10px 0; } .run-boons span { background: var(--panel2); border-radius: 8px; padding: 3px 8px; font-size: 13px; }
 #kit-loading { position: fixed; inset: 0; z-index: 40; display: grid; place-items: center; text-align: center; padding: 24px; background: #0b0a10; color: #f0d8b0; font-family: Cinzel, serif; font-size: 20px; }
+/* ---------- loot name tags ---------- */
+#loot-tags { position: fixed; inset: 0; pointer-events: none !important; overflow: hidden; z-index: 0; }
+.loot-tag { position: absolute; left: 0; top: 0; white-space: nowrap; will-change: transform; font-weight: 700; font-size: 12px; color: var(--c); background: #0a0810d9; border: 1px solid color-mix(in srgb, var(--c) 65%, transparent); border-radius: 6px; padding: 1px 7px; text-shadow: 0 1px 2px #000; }
+.loot-tag i { display: none; font-style: normal; } .loot-tag.r0 { opacity: 0.75; font-weight: 500; font-size: 11px; }
+.loot-tag.r3, .loot-tag.r4, .loot-tag.r5 { font-size: 13px; box-shadow: 0 0 12px color-mix(in srgb, var(--c) 70%, transparent); }
+.loot-tag.off { background: none; border: 0; box-shadow: none; padding: 0; } .loot-tag.off span { display: none; } .loot-tag.off i { display: block; font-size: 26px; text-shadow: 0 0 8px var(--c), 0 1px 3px #000; animation: pulse2 0.9s infinite alternate; }
+@keyframes pulse2 { to { opacity: 0.5; } }

@@ -11,6 +11,7 @@ import { fmt, pick, clamp, power } from './util.js';
 // Respecs are meant to be nearly free: about one gold pile at your level.
 export const respecCost = (lvl) => Math.round(power(lvl) * 10);
 import { INV_SIZE } from './game.js';
+import { coreReady, loadCore } from './kits.js';
 import { LIQUID_MAP } from './data/rooms.js';
 import { boonById, twistById, curseById } from './data/fates.js';
 import { frameImage, cartoucheImage } from './frame.js';
@@ -188,6 +189,11 @@ export class UI {
   }
 
   play(hero) {
+    if (!coreReady()) {
+      this.loading('Waking the heroes…');
+      loadCore().then(() => { this.loading(null); this.play(hero); }, () => this.loading('The heroes overslept. Tap to try again.', () => { this.loading(null); this.play(hero); }));
+      return;
+    }
     if (hero.settings && hero.settings.fullscreen && fsAvailable()) setFullscreen(true);
     this.hideAll();
     $('#hud').hidden = false;

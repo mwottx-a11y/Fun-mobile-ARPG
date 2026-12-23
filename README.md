@@ -39,11 +39,13 @@ A **delve** starts when you set out and ends when you fall. Your level, gear and
 
 ## Art pipeline
 
-The dungeon is built in Blender by script. `art/kit.py` holds the modelling helpers (bevels, displacement, baked ambient occlusion), `art/themes.py` describes about 180 models across 8 themes, and `art/floors.py` models floor surfaces on a repeating tile and renders them in Cycles. To rebuild after an edit:
+The dungeon is built in Blender by script. `art/kit.py` holds the modelling helpers (bevels, displacement, baked ambient occlusion), `art/sculpt.py` adds blended clay-like sculpting for creatures, `art/themes.py` describes about 180 pieces of architecture and furniture across 8 themes, `art/mobs.py` every monster and boss, `art/gear.py` the heroes (parts per race and class) and all items, and `art/floors.py` models floor surfaces on a repeating tile and renders them in Cycles. To rebuild after an edit:
 
 ```sh
 pip install bpy numpy pillow      # Blender as a Python module, no app needed
 python art/build.py kits          # all models: seconds. Add theme names to limit it
+python art/build.py mobs caves    # one theme's monsters
+python art/build.py gear          # heroes and items
 python art/build.py tex crypt_a   # one floor texture: a minute or two
 ```
 
@@ -57,6 +59,7 @@ Output goes to `js/kits/` and `assets/`. The game only downloads a theme when yo
 | `js/stats.js` | Stat aggregation and derived formulas |
 | `js/loot.js` | Item generation, salvage and forge costs |
 | `js/dungeon.js`, `js/furnish.js`, `js/data/rooms.js` | Floor plans / furnishing rooms, pools and bridges / room recipes per theme |
+| `js/characters.js`, `js/loot3d.js` | Assembling heroes and monsters / item models, drops, name tags and arrows |
 | `js/kits.js`, `js/world.js` | Loading Blender kits / building and lighting the floor from them |
 | `js/game.js` | Main loop, player, minions, projectiles, hazards, loot, floors |
 | `js/fate.js`, `js/data/fates.js` | The delve: boons, doors, twists, events, rival / their data |

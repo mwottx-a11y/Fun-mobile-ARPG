@@ -171,10 +171,18 @@ export function buildWorld(scene, d, theme, lights) {
 
   // ---- walls: tall and detailed where you see their faces, low where they would hide the floor behind them
   const nVar = Object.keys(M).filter((n) => n.startsWith('wt')).length, dark = [];
+  // 2 = tall, 1 = low, 0 = not a wall. Side walls stay low: a lone tall one would show its hollow end to the camera.
+  const touches = (x, y) => { for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) if (at(x + i, y + j)) return true; return false; };
+  const heights = new Map(), height = (x, y) => {
+    const k = y * W + x; if (heights.has(k)) return heights.get(k);
+    let h = 0;
+    if (x >= 0 && y >= 0 && x < W && y < H && !at(x, y) && touches(x, y)) h = at(x, y - 1) || at(x - 1, y - 1) || at(x + 1, y - 1) || at(x, y - 2) || !(at(x, y + 1) || (!at(x - 1, y) && !at(x + 1, y) && (at(x - 1, y + 1) || at(x + 1, y + 1)))) ? 1 : 2;
+    heights.set(k, h); return h;
+  };
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
     if (at(x, y)) continue;
     const N = at(x, y - 1), S = at(x, y + 1), E = at(x + 1, y), Wt = at(x - 1, y), any = N || S || E || Wt || at(x - 1, y - 1) || at(x + 1, y - 1) || at(x - 1, y + 1) || at(x + 1, y + 1);
-    const low = N || at(x - 1, y - 1) || at(x + 1, y - 1) || at(x, y - 2);
+    const low = height(x, y) === 1;
     const cx = (x + 0.5) * TS, cz = (y + 0.5) * TS, h = hash(x, y);
     if (!any) {
       // solid ground behind the walls, so rooms sit inside something
@@ -183,9 +191,10 @@ export function buildWorld(scene, d, theme, lights) {
       continue;
     }
     if (low) { sc.add(h < 0.75 ? 'wl0' : 'wl1', M, mat(cx, 0, cz, Math.floor(h * 97) % 4 * Math.PI / 2)); continue; }
-    const faces = [[S, 0], [E, Math.PI / 2], [Wt, -Math.PI / 2]].filter((f) => f[0]);
-    if (faces.length !== 1) { sc.add('pt', M, mat(cx, 0, cz, d.organic ? h * 6.28 : 0)); continue; }
-    const rot = faces[0][1], v = h < 0.52 ? 0 : 1 + Math.floor(((h - 0.52) / 0.48) * (nVar - 1)), name = 'wt' + Math.min(nVar - 1, v);
+    if (!S || E || Wt) { sc.add('pt', M, mat(cx, 0, cz, d.organic ? h * 6.28 : 0)); continue; }
+    // close off any end that isn't butted against another tall wall
+    if (!d.organic) for (const [dx, r] of [[1, Math.PI / 2], [-1, -Math.PI / 2]]) if (height(x + dx, y) !== 2) sc.add('wt0', M, mat(cx, 0, cz, r, 0.998));
+    const rot = 0, v = h < 0.52 ? 0 : 1 + Math.floor(((h - 0.52) / 0.48) * (nVar - 1)), name = 'wt' + Math.min(nVar - 1, v);
     sc.add(name, M, mat(cx, 0, cz, rot)); lit(name, cx, cz, rot, 1.9);
     if (v === 0 && chance(cfg.torches * 2)) { const ox = Math.sin(rot), oz = Math.cos(rot); sc.add('torch', common, mat(cx + ox * 1.16, 1.55, cz + oz * 1.16, rot)); lit('torch', cx, cz, rot, 2.0); }
   }

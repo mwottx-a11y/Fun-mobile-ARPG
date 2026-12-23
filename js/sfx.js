@@ -42,6 +42,7 @@ const SOUNDS = {
   kill: () => tone('square', 220, 80, 0.12, 0.12),
   hurt: () => { tone('sawtooth', 160, 70, 0.15, 0.25); hiss(0.1, 500, 0.2); },
   gold: () => { tone('square', 1300, 1300, 0.05, 0.08); tone('square', 1750, 1750, 0.08, 0.08, 0.05); },
+  clink: () => { tone('triangle', 1500, 1400, 0.07, 0.16); tone('sine', 2300, 2250, 0.16, 0.12, 0.05); },
   loot: () => tone('triangle', 600, 900, 0.12, 0.2),
   epic: () => { [523, 659, 784, 1046].forEach((f, i) => tone('triangle', f, f, 0.25, 0.22, i * 0.08)); },
   levelup: () => { [392, 523, 659, 784, 1046].forEach((f, i) => tone('square', f, f, 0.2, 0.12, i * 0.09)); },

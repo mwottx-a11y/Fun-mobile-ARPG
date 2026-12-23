@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { ARCHETYPES, ELITE_MODS, BOSS_ABILITIES } from './data/enemies.js';
 import { GEO, basic } from './models.js';
-import { buildMonster, tickBlink } from './characters.js';
+import { buildMonster, tickBlink, setWalk } from './characters.js';
 import { hurtPlayer, tickStatuses, monsterDamage, killEnemy } from './combat.js';
 import { moveWithCollision, hasLOS, TS } from './dungeon.js';
 import { monsterHpPower, rand, randi, pick, shuffle, dist2, chance } from './util.js';
@@ -12,7 +12,7 @@ const barGeo = new THREE.PlaneGeometry(1, 0.13).translate(0.5, 0, 0);
 const barBg = new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.6, depthWrite: false });
 const barFill = { 0: new THREE.MeshBasicMaterial({ color: 0xe03030, depthWrite: false }), 1: new THREE.MeshBasicMaterial({ color: 0x4a8cff, depthWrite: false }), 2: new THREE.MeshBasicMaterial({ color: 0xffd040, depthWrite: false }) };
 
-export function createEnemy(G, archId, x, z, { elite = 0, mods = [], boss = false, minionOf = null, theme = G.fate.themeFor(), mesh: custom = null, name: called = null, size = 1, body = 'brute' } = {}) {
+export function createEnemy(G, archId, x, z, { elite = 0, mods = [], boss = false, minionOf = null, theme = G.fate.themeFor(), mesh: custom = null, name: called = null, size = 1, body = 'boss' } = {}) {
   const def = ARCHETYPES[archId];
   const lvl = G.floorLevel;
   let hp = 22 * monsterHpPower(lvl) * def.hp;
@@ -27,8 +27,8 @@ export function createEnemy(G, archId, x, z, { elite = 0, mods = [], boss = fals
   if (modSet.has('fast')) speed *= 1.4;
   const T = G.fate.tune({ boss });
   hp *= T.hp; dmg *= T.dmg; speed *= T.speed; scale *= T.scale * size;
-  const mesh = custom || buildMonster(boss ? body : archId, theme, boss && body === 'brute');
-  if (boss && body !== 'brute') scale *= 1.2;
+  const mesh = custom || buildMonster(boss ? body : archId, theme);
+  if (boss && body !== 'boss') scale *= 1.2;
   mesh.scale.setScalar(scale);
   mesh.position.set(x, 0, z);
   if (elite || boss) {
@@ -42,7 +42,7 @@ export function createEnemy(G, archId, x, z, { elite = 0, mods = [], boss = fals
   const bg = new THREE.Mesh(barGeo, barBg), fill = new THREE.Mesh(barGeo, barFill[boss ? 2 : elite]);
   bg.position.x = fill.position.x = -0.5; fill.position.z = 0.01;
   bar.add(bg, fill); bar.visible = false;
-  bar.position.y = (archId === 'brute' || boss ? 2.4 : 1.9);
+  bar.position.y = (archId === 'brute' || boss ? 2.5 : 2.1);
   bar.scale.setScalar(1 / scale * (boss ? 1.4 : 1));
   mesh.add(bar);
   G.scene.add(mesh);
@@ -369,6 +369,10 @@ export function animateEnemy(G, e, dt) {
     sy = 1 + b * 0.08; sx = 1 - b * 0.04;
     rz = Math.sin(ph) * (e.boss ? 0.04 : 0.12);
   } else { sy = 1 + Math.sin(t * 2.6) * 0.035; sx = 1 - Math.sin(t * 2.6) * 0.015; }
+  // legs and arms: stride with speed, brace before a blow, flail when stunned
+  e.gait = (e.gait || 0) + dt * (4 + Math.min(sp, 9) * 2.1);
+  const stride = e.st.freeze > 0 ? null : e.state === 'windup' ? -0.75 : e.st.stun > 0 ? Math.sin(t * 16) * 0.4 : sp > 0.4 ? Math.sin(e.gait) * Math.min(1, 0.35 + sp / 6) * 0.85 : Math.sin(t * 2) * 0.05;
+  if (stride !== null) setWalk(e.mesh, stride);
   if (e.hitFlash > 0) { const k = e.hitFlash / 0.12; sx *= 1 + k * 0.22; sy *= 1 - k * 0.22; }
   body.position.y = y; body.scale.set(sx, sy, sx); body.rotation.set(rx, 0, rz);
   if (e.st.freeze <= 0) tickBlink(e.mesh, dt);

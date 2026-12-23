@@ -3,7 +3,8 @@
 // a grimacing mascaron watches from the base, and putti hold up a fruit garland.
 import * as THREE from 'three';
 import { part, GEO as G, lambert, basic, mergeGroup } from './models.js';
-import { buildChimera, buildMask } from './characters.js';
+import { titleBeast } from './characters.js';
+import { loadKit } from './kits.js';
 
 const GOLD = new THREE.MeshPhongMaterial({ color: 0xc8922e, specular: 0xffe6a0, shininess: 70, emissive: 0x2a1404 });
 const GILT_V = new THREE.MeshPhongMaterial({ vertexColors: true, specular: 0x806030, shininess: 40 });
@@ -167,7 +168,7 @@ export class TitleScene {
     this.letters = [{ obj: this.delve, base: { y: -0.55 }, wob: 0 }, { obj: this.ribbon, base: { y: 1.45 }, wob: 0 }];
 
     // mascaron hanging beneath the letters like a keystone: one eye, goblin ears, a beard of leaves
-    const mask = buildMask('abyss', 0.9);
+    const mask = this.beast('mascaron');
     put(mask, 0, -2.4, 0.9, 0, 0.72, { mask: true });
     for (let i = 0; i < 7; i++) { const a = -0.9 + i * 0.3; const leaf = part(G.sphere(), lambert(i % 2 ? 0x5a8a3a : 0x7aa84a), 0.14, 0.42, 0.06, Math.sin(a) * 0.7, -0.75 - Math.cos(a) * 0.2, 0.55); leaf.rotation.z = a; mask.add(leaf); }
     for (const sx of [-1, 1]) { const ear = part(G.cone(), lambert(0x86b84a), 0.22, 0.8, 0.1, sx * 0.95, 0.2, 0); ear.rotation.z = -sx * 1.25; mask.add(ear); }
@@ -179,24 +180,31 @@ export class TitleScene {
       const front = acanthus(1.2, 0.7, -sx); front.position.set(sx * 3.75, -1.55, 1.2); root.add(front);
       // goblin-headed spiders perched on top of the D and the e
       // (the D's top is taller than the e's, so each spider sits at its own letter's height)
-      put(buildChimera('spider', 'nest', 'caves', 'angry'), sx < 0 ? -2.62 : 2.78, sx < 0 ? 0.62 : 0.12, 1.0, flip * 0.7, 0.85);
+      put(this.beast('gobspider'), sx < 0 ? -2.62 : 2.78, sx < 0 ? 0.62 : 0.12, 1.0, flip * 0.7, 0.85);
       // snowman-headed bat-hounds peeking over the letters from behind
-      const hound = put(buildChimera('hound', 'caves', 'frozen'), sx * 1.55, 0.35, 0.3, flip * 0.9, 1.05);
+      const hound = put(this.beast('snowhound'), sx * 1.55, 0.35, 0.3, flip * 0.9, 1.05);
       this.addWings(hound, 'bat', 0x5a2a3a, 0.55, 0.62, -0.05, 0.7);
       // one-eyed putti with butterfly wings holding up the banner's tails
-      const putto = put(buildChimera('biped', 'crypt', 'abyss'), sx * 3.75, 1.35, 0.7, flip * 0.6, 0.85);
+      const putto = put(this.beast('putto'), sx * 3.75, 1.35, 0.7, flip * 0.6, 0.85);
       this.addWings(putto, 'butterfly', 0x80c0ff, 0.72, -0.25, 0, 0.9);
       // worried bomber balloons sprouting from stalks at the top corners
-      put(buildChimera('bomber', 'hell', 'storm'), sx * 3.85, 3.15, 0, flip * 0.4, 0.75);
+      put(this.beast('botballoon'), sx * 3.85, 3.15, 0, flip * 0.4, 0.75);
       const stalk = acanthus(0.9, 0.7, -sx, 0x4a7a2a); stalk.position.set(sx * 4.25, 2.15, -0.2); stalk.rotation.z = sx * 0.6; root.add(stalk);
       // fruit garlands hanging from the letter ends to the mascaron
       root.add(swag(sx * 3.35, -1.55, sx * 0.75, -2.05, 0.35, 1.05));
       // gremlins sitting on the candelabrum's foot
-      put(buildChimera('swarmer', 'swamp', 'hell'), sx * 1.35, -2.95, 0.7, flip * 0.6, 1.2);
+      put(this.beast('impfrog'), sx * 1.35, -2.95, 0.7, flip * 0.6, 1.2);
     }
     this.raycaster = new THREE.Raycaster();
     this.pointer = new THREE.Vector2(0, 0);
     this.t = 0;
+  }
+
+  // A stage mark for a creature; the sculpture steps onto it once its kit has loaded.
+  beast(name) {
+    const g = new THREE.Group();
+    (this.kit || (this.kit = loadKit('mob_title'))).then(() => { const m = titleBeast(name); g.add(m); Object.assign(g.userData, m.userData); }, () => {});
+    return g;
   }
 
   addWings(creature, kind, color, y, z, x, size) {

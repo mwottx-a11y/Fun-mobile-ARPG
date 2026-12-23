@@ -3,10 +3,11 @@ import * as THREE from 'three';
 import { generateDungeon, moveWithCollision, hasLOS, TS, FLOOR } from './dungeon.js';
 import { buildWorld, setupLights, applyTheme } from './world.js';
 import { buildMerchant } from './models.js';
-import { getKit, loadKit } from './kits.js';
+import { getKit, loadKit, coreReady, loadCore } from './kits.js';
 import { isShopFloor, ensureShop } from './shop.js';
-import { buildHero, buildMinion, tickBlink } from './characters.js';
-import { setHeroGear, buildDrop, buildGold, buildChest, buildPot, buildShrine, GEO, basic, lambert } from './models.js';
+import { buildHero, buildMinion, tickBlink, setWalk } from './characters.js';
+import { buildDrop, buildGold, animateDrop, LootTags } from './loot3d.js';
+import { setHeroGear, buildChest, buildPot, buildShrine, GEO, basic, lambert } from './models.js';
 import { FX } from './fx.js';
 import { TitleScene } from './title3d.js';
 import { Input } from './input.js';
@@ -64,7 +65,7 @@ export class Game {
     this.blobs = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: blobTexture(), transparent: true, depthWrite: false }), 160);
     this.blobs.frustumCulled = false; this.blobs.renderOrder = 1;
     this.scene.add(this.blobs);
-    this.fate = new Fate(this);
+    this.fate = new Fate(this); this.tags = new LootTags(document.getElementById('loot-tags'));
     this.titleScene = new TitleScene(document.getElementById('title-pipes'));
     this.resize();
     addEventListener('resize', () => this.resize());
@@ -161,6 +162,7 @@ export class Game {
     for (const h of this.hazards) this.fx.kill(h.vis);
     for (const m of this.minions) this.scene.remove(m.mesh);
     for (const d of this.drops) this.scene.remove(d.mesh);
+    this.tags.clear();
     for (const pr of this.props) this.scene.remove(pr.mesh);
     if (this.merchant) { this.scene.remove(this.merchant.mesh); this.merchant = null; this.nearMerchant = false; }
     for (const o of this.orbits) for (const m of o.meshes) this.scene.remove(m);
@@ -177,9 +179,9 @@ export class Game {
   loadFloor(floor) {
     // a theme's models arrive the first time you visit it; hold the door until they have
     const hero = this.hero, want = this.fate.prepare(floor).theme;
-    if (!getKit(want) || !getKit('common')) {
+    if (!getKit(want) || !coreReady()) {
       this.running = false; this.ui.loading('Unpacking the scenery…');
-      Promise.all([loadKit('common'), loadKit(want)]).then(() => { if (this.hero !== hero) return; this.ui.loading(null); this.running = true; this.loadFloor(floor); },
+      Promise.all([loadCore(), loadKit(want)]).then(() => { if (this.hero !== hero) return; this.ui.loading(null); this.running = true; this.loadFloor(floor); },
         () => this.ui.loading('The scenery got lost on the way. Tap to try again.', () => this.loadFloor(floor)));
       return;
     }
@@ -584,10 +586,10 @@ export class Game {
 
   spawnGold(x, z, lvl, mult = 1) {
     const amt = Math.max(1, Math.round(power(lvl) * rand(3, 8) * mult * (1 + this.stats.gf / 100)));
-    const mesh = buildGold();
-    mesh.position.set(x + rand(-0.6, 0.6), 0, z + rand(-0.6, 0.6));
-    this.scene.add(mesh);
-    this.drops.push({ gold: amt, mesh, pos: mesh.position, t: 0, pop: 0.35 });
+    const mesh = buildGold(mult), a = rand(0, 6.283), r = rand(0.3, 1.3); let gx = x + Math.sin(a) * r, gz = z + Math.cos(a) * r;
+    if (!this.dungeon.walkable(gx, gz)) { gx = x; gz = z; }
+    mesh.position.set(x, 0, z); this.scene.add(mesh);
+    this.drops.push({ gold: amt, mesh, pos: mesh.position, t: 0, fly: 0, from: [x, z], to: [gx, gz] });
   }
 
   spawnItem(x, z, opts) {
@@ -595,12 +597,13 @@ export class Game {
     const item = generateItem({ ilvl: opts.ilvl ?? this.floorLevel, floor: this.hero.floor, mf: s.mf, minRarity: opts.minRarity || 0, rarity: opts.rarity });
     const rar = RARITIES[rarityIndex(item.rarity)];
     const mesh = buildDrop(item, rar);
-    const a = rand(0, Math.PI * 2), r = rand(0.3, 1.4);
+    const a = rand(0, Math.PI * 2), r = rand(0.9, 2.1);
     let px = x + Math.sin(a) * r, pz = z + Math.cos(a) * r;
     if (!this.dungeon.walkable(px, pz)) { px = x; pz = z; }
-    mesh.position.set(px, 0, pz);
+    mesh.position.set(x, 0, z);
     this.scene.add(mesh);
-    this.drops.push({ item, mesh, pos: mesh.position, t: rand(0, 6), delay: 0.5, pop: 0.45 });
+    const d = { item, mesh, pos: mesh.position, t: rand(0, 6), delay: 0.75, fly: 0, from: [x, z], to: [px, pz] };
+    this.drops.push(d); this.tags.tag(d);
     if (rarityIndex(item.rarity) >= 4) {
       sfx('epic');
       this.ui.toast(`${rar.name} drop: ${item.name}!`, item.rarity);
@@ -818,6 +821,7 @@ export class Game {
       this.camera.position.z += rand(-1, 1) * this.camShake * 0.6;
     }
     this.camera.lookAt(this.camera.position.x, 0, this.camera.position.z - 9.5 * z);
+    this.camera.updateMatrixWorld(); this.tags.update(this.drops, this.camera, p.pos);
     const camDist = 18.2 * z;
     this.scene.fog.near = camDist + 2; this.scene.fog.far = camDist + 26;
     this.lights.player.position.set(p.pos.x, 4.5, p.pos.z + 1);
@@ -1114,7 +1118,7 @@ export class Game {
       if (mx || mz) {
         moveWithCollision(hop, m.pos, mx * m.speed * dt, mz * m.speed * dt, 0.3);
         const b = Math.abs(Math.sin(performance.now() / 80));
-        m.mesh.userData.body.position.y = b * 0.14; m.mesh.userData.body.rotation.z = Math.sin(performance.now() / 80) * 0.1;
+        setWalk(m.mesh, Math.sin(performance.now() / 80) * 0.75); m.mesh.userData.body.position.y = b * 0.14; m.mesh.userData.body.rotation.z = Math.sin(performance.now() / 80) * 0.1;
       }
       if (m.kind === 'imp') m.mesh.userData.body.position.y = 0.3 + Math.sin(performance.now() / 200) * 0.15;
       m.mesh.rotation.y = m.facing;
@@ -1241,6 +1245,8 @@ export class Game {
     }
   }
 
+  removeDrop(d) { this.scene.remove(d.mesh); this.tags.drop(d); const i = this.drops.indexOf(d); if (i >= 0) this.drops.splice(i, 1); }
+
   updateDrops(dt) {
     const p = this.player, s = this.stats;
     if (p.dead) return;
@@ -1248,7 +1254,15 @@ export class Game {
       const d = this.drops[i];
       d.t += dt;
       if (d.delay > 0) { d.delay -= dt; }
-      if (d.pop > 0) { d.pop -= dt; d.mesh.position.y = Math.max(0, Math.sin((1 - d.pop / 0.45) * Math.PI)) * 1.1; } else d.mesh.position.y = 0;
+      if (d.fly < 1) { // tossed in an arc from wherever it came, then a small bounce
+        d.fly = Math.min(1, d.fly + dt / 0.62); const k = d.fly, q = Math.min(1, k / 0.75);
+        d.pos.x = d.from[0] + (d.to[0] - d.from[0]) * q; d.pos.z = d.from[1] + (d.to[1] - d.from[1]) * q;
+        d.pos.y = k < 0.75 ? Math.sin(q * Math.PI) * 2.3 : Math.sin(((k - 0.75) / 0.25) * Math.PI) * 0.35;
+        if (d.item && k >= 0.75 && !d.landed) { d.landed = true; const hex = RARITIES[d.ri].hex; this.fx.ring(d.pos.x, d.pos.z, 1 + d.ri * 0.45, hex, 0.45); this.fx.burst(d.pos.x, 0.4, d.pos.z, hex, 6 + d.ri * 7, 3 + d.ri, 0.6); sfx(d.ri >= 3 ? 'epic' : d.ri >= 1 ? 'clink' : 'gold'); }
+        if (k >= 1) d.pos.y = 0;
+      }
+      animateDrop(d.mesh, d.t, dt);
+      if (d.item && d.ri >= 2 && Math.random() < dt * (2 + d.ri * 2)) this.fx.burst(d.pos.x + rand(-0.5, 0.5), rand(0.2, 1), d.pos.z + rand(-0.5, 0.5), RARITIES[d.ri].hex, 1, 0.4, 0.9, -2);
       const d2 = dist2(d.pos.x, d.pos.z, p.pos.x, p.pos.z);
       if (d.gold) {
         if (d2 < (s.pickup * 1.8) ** 2) {
@@ -1260,14 +1274,12 @@ export class Game {
           this.fate.onGold();
           sfx('gold');
           this.fx.text(p.pos.x, 2.2, p.pos.z, '+' + fmt(d.gold) + 'g', 'gold');
-          this.scene.remove(d.mesh); this.drops.splice(i, 1);
+          this.removeDrop(d);
         }
         continue;
       }
-      d.mesh.userData.gem.rotation.y += dt * 2;
-      d.mesh.userData.gem.position.y = 0.5 + Math.sin(d.t * 3) * 0.12;
       if (d.delay <= 0 && d2 < s.pickup * s.pickup) {
-        if (this.pickup(d.item)) { this.scene.remove(d.mesh); this.drops.splice(i, 1); }
+        if (this.pickup(d.item)) { this.fx.burst(d.pos.x, 0.9, d.pos.z, RARITIES[d.ri].hex, 10 + d.ri * 5, 4, 0.5); this.removeDrop(d); }
         else if (!this.fullWarnT || performance.now() - this.fullWarnT > 4000) { this.fullWarnT = performance.now(); this.ui.toast('Inventory full! Salvage some items.', 'warn'); }
       }
     }

@@ -6,7 +6,11 @@ import { vcLambert, vcBasic } from './models.js';
 const kits = new Map(), pending = new Map();
 let retries = 0;
 const GLOW_FLOORS = new Set(['hell_a', 'hell_b', 'storm_a', 'abyss_a', 'abyss_b']);
+// Needed on every floor: props, the regulars, heroes, and items.
+const CORE = ['common', 'mob_common', 'gear_heroes', 'gear_items'];
 export const getKit = (id) => kits.get(id);
+export const coreReady = () => CORE.every((k) => kits.has(k));
+export const loadCore = () => Promise.all(CORE.map(loadKit));
 
 function decode({ index, data }) {
   const bin = atob(data), n = bin.length, bytes = new Uint8Array(n);
@@ -15,14 +19,15 @@ function decode({ index, data }) {
   for (const name in index) {
     out[name] = {};
     for (const key in index[name]) {
-      const [off, nv, ni, scale] = index[name][key];
+      const [off, nv, ni, scale, moves] = index[name][key];
       const q = new Int16Array(bytes.buffer, off, nv * 3), idx = new Uint16Array(bytes.buffer, off + nv * 6, ni), nor = new Int8Array(bytes.buffer, off + nv * 6 + ni * 2, nv * 3), col = new Uint8Array(bytes.buffer, off + nv * 9 + ni * 2, nv * 3);
       const P = new Float32Array(nv * 3), N = new Float32Array(nv * 3), C = new Float32Array(nv * 3);
       for (let i = 0; i < nv * 3; i++) { P[i] = (q[i] / 32000) * scale; N[i] = nor[i] / 120; const c = col[i] / 255; C[i] = c * c; }
       const g = new THREE.BufferGeometry();
       g.setAttribute('position', new THREE.BufferAttribute(P, 3)); g.setAttribute('normal', new THREE.BufferAttribute(N, 3)); g.setAttribute('color', new THREE.BufferAttribute(C, 3));
+      if (moves) { const b = new Int8Array(bytes.buffer, off + nv * 12 + ni * 2, nv * 3), L = new Float32Array(nv * 3); for (let i = 0; i < nv; i++) { L[i * 3] = b[i * 3] / 120; L[i * 3 + 1] = b[i * 3 + 1] / 30; L[i * 3 + 2] = b[i * 3 + 2] / 60; } g.setAttribute('limb', new THREE.BufferAttribute(L, 3)); }
       g.setIndex(new THREE.BufferAttribute(idx.slice(), 1)); g.computeBoundingSphere();
-      out[name][key === 'l' ? 'lit' : 'unlit'] = g;
+      out[name][{ l: 'lit', g: 'unlit', e: 'eyes', a: 'accent' }[key]] = g;
     }
   }
   return out;
@@ -43,8 +48,9 @@ async function floor(name) {
 export function loadKit(id) {
   if (kits.has(id)) return Promise.resolve(kits.get(id));
   if (!pending.has(id)) pending.set(id, (async () => {
-    const [mod, a, b] = await Promise.all([import(`./kits/${id}.js${retries ? '?r=' + retries : ''}`), id === 'common' ? null : floor(id + '_a'), id === 'common' ? null : floor(id + '_b')]);
-    const kit = { models: decode(mod), floorA: a, floorB: b };
+    const theme = !CORE.includes(id) && id !== 'mob_title', get = (n) => import(`./kits/${n}.js${retries ? '?r=' + retries : ''}`);
+    const [mod, mobs, a, b] = await Promise.all([get(id), theme ? get('mob_' + id) : null, theme ? floor(id + '_a') : null, theme ? floor(id + '_b') : null]);
+    const kit = { models: decode(mod), mobs: mobs && decode(mobs), floorA: a, floorB: b };
     kits.set(id, kit); return kit;
   })().catch((e) => { retries++; throw e; }).finally(() => pending.delete(id)));
   return pending.get(id);

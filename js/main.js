@@ -2,6 +2,7 @@ import { UI } from './ui.js';
 import { Game } from './game.js';
 import { initAudio } from './sfx.js';
 import { saveHero } from './save.js';
+import { loadCore } from './kits.js';
 
 addEventListener('pointerdown', initAudio);
 addEventListener('keydown', initAudio);
@@ -18,6 +19,7 @@ try {
   });
   addEventListener('pagehide', flush);
   ui.showTitle();
+  loadCore().catch(() => {}); // start fetching while they look at the title
   document.getElementById('loading').remove();
 } catch (e) {
   console.error(e);

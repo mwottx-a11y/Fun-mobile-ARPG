@@ -6,7 +6,8 @@ import { THEMES, themeById, ARCHETYPES } from './data/enemies.js';
 import { RACES, raceById } from './data/races.js';
 import { CLASSES, classById } from './data/classes.js';
 import { GEO, basic, lambert, part, buildChest, buildShrine } from './models.js';
-import { buildChicken, buildMonster, buildHero, buildMask, buildChimera } from './characters.js';
+import { buildChicken, buildMonster, buildHero, buildMinion, regular, setWalk } from './characters.js';
+import { getKit } from './kits.js';
 import { createEnemy, rollEliteMods } from './ai.js';
 import { playerHit, applyStatus, hurtPlayer, healPlayer, killEnemy } from './combat.js';
 import { castSkill, pullIn } from './skills.js';
@@ -76,6 +77,7 @@ export class Fate {
   leave() {
     const G = this.G, now = this.run.now;
     if (!now.claimed) { now.claimed = true; this.run.pending++; this.claim(now.bounty); saveHero(G.hero); }
+    this.sweep();
     this.drafts(() => {
       const next = G.hero.floor + 1;
       if (!now.doors) now.doors = this.makeDoors(next);
@@ -97,6 +99,12 @@ export class Fate {
         extra: [['Not yet', () => {}]],
       });
     });
+  }
+  // Nothing good is left behind: Rare and better items, and all gold, come with you.
+  sweep() {
+    const G = this.G; let n = 0;
+    for (const d of [...G.drops]) { if (d.gold) G.hero.gold += d.gold; else if (d.ri < 2 || !G.pickup(d.item)) continue; else n++; G.removeDrop(d); }
+    if (n) G.ui.toast(`🧹 You gathered ${n} item${n > 1 ? 's' : ''} on the way out`, 'epic');
   }
   claim(id) {
     const G = this.G, hero = G.hero, L = hero.floor, b = bountyById(id) || BOUNTIES[0], run = this.run;
@@ -298,7 +306,7 @@ export class Fate {
   }
 
   ev_contract(x, z) {
-    const G = this.G, imp = buildMonster('caster', themeById('hell')), g = new THREE.Group();
+    const G = this.G, imp = buildMinion('imp'), g = new THREE.Group();
     g.add(imp, part(GEO.disc(), basic(0xff4020, 0.3, true), 1.8, 1, 1.8, 0, 0.04, 0)); imp.position.set(0, 0, -0.4);
     let t = 0;
     this.addProp(g, x, z, 1.9, '#ff5030', (pr) => {
@@ -397,8 +405,7 @@ export class Fate {
 
   // ---------------- things that happen to you ----------------
   goblin(x, z) {
-    const G = this.G, m = buildMonster('swarmer', themeById('caves'));
-    m.add(part(GEO.sphere(), lambert(0xb08a50), 0.42, 0.46, 0.42, 0, 0.85, -0.35), part(GEO.oct(), basic(0xffd040), 0.12, 0.18, 0.12, 0, 1.4, -0.35));
+    const G = this.G, m = regular('lootgoblin');
     const e = createEnemy(G, 'runner', x, z, { mesh: m, name: 'Loot Goblin', size: 1.25 });
     e.goblin = true; e.speed = 6.1; e.hp = e.maxHp = e.maxHp * 7; e.escapeT = 15; e.paid = 1;
     return e;
@@ -435,8 +442,8 @@ export class Fate {
     G.schedule(1.3, () => { for (const e of G.activeEnemies) if (!e.dead && !e.peaceful && dist2(e.pos.x, e.pos.z, x, z) < (2.4 + e.radius) ** 2) this.raw(e, e.maxHp * (e.boss ? 0.02 : 0.45), 'fire'); });
   }
   summonStalker() {
-    const G = this.G, m = buildMask('abyss', 1.3), g = new THREE.Group();
-    m.position.y = 1.3; g.add(m, part(GEO.disc(), basic(0x8020ff, 0.4, true), 1.5, 1, 1.5, 0, 0.05, 0), part(GEO.cone(), basic(0x180828, 0.85), 0.9, 1.8, 0.9, 0, 0.6, -0.2));
+    const G = this.G, m = regular('phantom'), g = new THREE.Group();
+    g.add(m, part(GEO.disc(), basic(0x8020ff, 0.4, true), 1.5, 1, 1.5, 0, 0.05, 0));
     const s = G.dungeon.tileCenter(G.dungeon.end.cx, G.dungeon.end.cy); g.position.set(s[0], 0, s[1]); G.scene.add(g);
     this.stalker = { mesh: g, sp: 2.4 };
     G.props.push({ kind: 'event', x: 0, z: 0, mesh: g, used: true, hidden: true }); // cleared with the floor
@@ -457,8 +464,8 @@ export class Fate {
   spawnRate() { return (this.twist === 'bloodmoon' ? 0.4 : 1) * (this.cursed('loud') ? 0.5 : 1); }
   eliteOdds() { return this.twist === 'elites' ? 99 : this.cursed('marked') ? 2 : 1; }
   pickArch(a) { return this.twist === 'bombs' && chance(0.5) ? 'bomber' : a; }
-  themeFor() { return this.twist === 'menagerie' ? pick(THEMES) : this.G.theme; }
-  bossOf() { const t = pick(BOSS_TRAITS); return { mods: [t.mod], name: `${this.G.theme.boss}, ${t.title}`, body: pick(['brute', 'brute', 'charger', 'grunt', 'caster']) }; }
+  themeFor() { return this.twist === 'menagerie' ? pick(THEMES.filter((t) => getKit(t.id))) : this.G.theme; }
+  bossOf() { const t = pick(BOSS_TRAITS); return { mods: [t.mod], name: `${this.G.theme.boss}, ${t.title}`, body: pick(['boss', 'boss', 'boss', 'charger', 'caster']) }; }
   lootMult() { return { giants: 2, pinata: 2.5 }[this.twist] || 1; }
   enemyTime() { return (this.slowT > 0 ? 0.15 : 1) * (this.twist === 'hyper' ? 1.3 : 1); }
 
@@ -516,6 +523,7 @@ export class Fate {
       if (e.fleeT <= 0) { e.fleeT = rand(0.3, 1.1); const scared = !e.fowl || e.hp < e.maxHp || e.aggro; const away = Math.atan2(e.pos.x - p.x, e.pos.z - p.z); e.fleeA = scared ? away + rand(-1.3, 1.3) : rand(0, 6.283); e.fleeV = scared ? 5 : chance(0.5) ? 1.3 : 0; }
       moveWithCollision(G.dungeon, e.pos, Math.sin(e.fleeA) * e.fleeV * dt, Math.cos(e.fleeA) * e.fleeV * dt, e.radius * 0.8);
       e.mesh.rotation.y = e.facing = e.fleeA;
+      if (e.chick) setWalk(e.chick, e.fleeV ? Math.sin(performance.now() / 45) : 0);
       if (e.chick) e.chick.position.y = e.fleeV ? Math.abs(Math.sin(performance.now() / 60)) * 0.15 : 0;
       return true;
     }
@@ -717,7 +725,7 @@ export class Fate {
     else if (n) { const o = G.orbits.find((q) => q.id === 'saws'); if (o.count !== n + 1) G.removeOrbit('saws'); }
     if (this.n('avalanche') && this.snow >= 20 * this.n('snowball') && this.snow && moving && !(T.squash > 0)) { T.squash = 0.25; for (const e of G.activeEnemies) if (!e.dead && dist2(e.pos.x, e.pos.z, pos.x, pos.z) < (1.6 + e.radius) ** 2) playerHit(G, e, { mult: 1.6, elem: 'cold', proc: true }); }
     if ((n = this.n('dragon'))) {
-      if (!this.dragon) { const d = buildChimera('hound', 'hell', 'hell'); d.scale.setScalar(0.5); G.scene.add(d); this.dragon = d; G.props.push({ kind: 'event', x: 0, z: 0, mesh: d, used: true, hidden: true }); d.position.copy(pos); }
+      if (!this.dragon) { const d = regular('dragon'); d.scale.setScalar(0.62); G.scene.add(d); this.dragon = d; G.props.push({ kind: 'event', x: 0, z: 0, mesh: d, used: true, hidden: true }); d.position.copy(pos); }
       const D = this.dragon, now = performance.now() / 1000, tx = pos.x + Math.sin(now * 1.4) * 1.5, tz = pos.z + Math.cos(now * 1.4) * 1.5;
       D.position.x += (tx - D.position.x) * Math.min(1, dt * 5); D.position.z += (tz - D.position.z) * Math.min(1, dt * 5); D.position.y = 1.5 + Math.sin(now * 5) * 0.15;
       const t = !(T.dragon > 0) && G.findTarget(10);

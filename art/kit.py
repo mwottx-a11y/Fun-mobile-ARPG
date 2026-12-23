@@ -15,7 +15,7 @@ def lin(h):
 class Model:
     def __init__(self, name):
         self.name = name; self.r = random.Random(name); self.T = Matrix(); self.v = []; self.f = []; self.c = []; self.glow = []; self.smooth = []
-        self.inset = False; self.ground = True; self.ao = 1.0
+        self.inset = False; self.lb = []; self.limb = (0, 0, 0); self.ground = True; self.ao = 1.0
     # ---- plumbing
     def at(self, x=0, y=0, z=0, rz=0, s=1, rx=0, ry=0):
         """Context: everything added inside is moved/turned/scaled."""
@@ -28,7 +28,7 @@ class Model:
         base = lin(col); k0 = 1 + self.r.uniform(-vary, vary); edges = set(edges); o = len(self.v); nm = self.T.to_3x3()
         bm.verts.ensure_lookup_table(); bm.normal_update()
         zs = [v.co.z for v in bm.verts]; z0, z1 = min(zs), max(zs) + 1e-6
-        self.v += [self.T @ v.co for v in bm.verts]
+        self.v += [self.T @ v.co for v in bm.verts]; self.lb += [self.limb] * len(bm.verts)
         for f in bm.faces:
             n = f.normal
             if ('b' in cull and n.y > 0.5) or ('d' in cull and n.z < -0.6): continue
@@ -160,26 +160,31 @@ def finish(m, top=None):
     bpy.ops.object.bake(type='AO', target='VERTEX_COLORS')
     n = len(me.loops); ao = np.zeros(n * 4, 'f'); at.data.foreach_get('color', ao); ao = ao.reshape(-1, 4)[:, 0]
     me.calc_loop_triangles(); tri = np.array([t.loops[:] for t in me.loop_triangles]); tp = np.array([t.polygon_index for t in me.loop_triangles])
-    lv = np.array([l.vertex_index for l in me.loops]); co = np.array([v.co[:] for v in me.vertices]); vn = np.array([v.normal[:] for v in me.vertices]); pn = np.array([p.normal[:] for p in me.polygons]); col = np.array(m.c)
-    glow = np.array(m.glow); sm = np.array(m.smooth)
+    lv = np.array([l.vertex_index for l in me.loops]); co = np.array([v.co[:] for v in me.vertices]); vn = np.array([v.normal[:] for v in me.vertices]); pn = np.array([p.normal[:] for p in me.polygons]); lp = np.array([p.loop_total for p in me.polygons])
+    col = np.array([c if np.ndim(c) == 1 else np.mean(c, 0) for c in m.c]); lcol = np.concatenate([np.broadcast_to(c, (k, 3)) for c, k in zip(m.c, lp)])
+    lb = np.array(m.lb, float); moves = len(lb) and np.abs(lb[:, 0]).max() > 0
+    glow = np.array(m.glow, int); sm = np.array(m.smooth); ls = np.repeat(sm, lp)  # glow: 0 lit, 1 glowing, 2 eyes, 3 tinted by rarity
+    if ls.any(): t = np.bincount(lv[ls], ao[ls], len(co)); q = np.bincount(lv[ls], minlength=len(co)); ao[ls] = (t / np.maximum(q, 1))[lv[ls]]
     if top:
         tc, th = lin(top[0]), top[1]
         for i, p in enumerate(me.polygons):
             if glow[i] or pn[i][2] < 0.55 or p.area > 0.2: continue  # never flood a whole slab with one flat colour
             if len(top) > 2 and sm[i]: continue  # moss keeps off mushrooms and carved figures
             q = noise.noise(Vector(p.center) * 1.1) + noise.noise(Vector(p.center) * 3.7) * 0.5
-            if q > th: col[i] = col[i] * 0.25 + tc * 0.75 * (1 + 0.25 * q)
+            if q > th: lcol[p.loop_start:p.loop_start + p.loop_total] = col[i] * 0.25 + tc * 0.75 * (1 + 0.25 * q)
     out = {}
-    for key, sel in (('l', ~glow[tp]), ('g', glow[tp])):
+    for key, sel in (('l', glow[tp] == 0), ('g', glow[tp] == 1), ('e', glow[tp] == 2), ('a', glow[tp] == 3)):
         T = tri[sel]
         if not len(T): continue
         P = np.repeat(tp[sel], 3); L = T.reshape(-1); pos = co[lv[L]]; nor = np.where(sm[P][:, None], vn[lv[L]], pn[P])
         a = np.clip(ao[L], 0, 1)[:, None]; tint = np.array([0.20, 0.16, 0.26]) * m.ao  # shadows lean violet, never dead black
         # glowing parts keep some form: brighter on top and in front, deeper towards the edges
         form = 0.5 + 0.62 * np.clip(nor @ np.array([-0.2, -0.55, 0.8]), 0, 1)[:, None]
-        c = col[P] * form if key == 'g' else col[P] * (tint + (1 - tint) * a ** 1.1)
+        if key == 'e': form = 0.88 + 0.12 * form
+        c = lcol[L] * form if key != 'l' else lcol[L] * (tint + (1 - tint) * a ** 1.1)
         pos = np.stack([pos[:, 0], pos[:, 2], -pos[:, 1]], 1); nor = np.stack([nor[:, 0], nor[:, 2], -nor[:, 1]], 1)
         out[key] = (pos, nor, np.sqrt(np.clip(c, 0, 1)))
+        if moves: q = lb[lv[L]]; out[key] += (np.column_stack([q[:, 0], q[:, 1], -q[:, 2]]),)
     bpy.data.objects.remove(ob); bpy.data.meshes.remove(me)
     if gp: bpy.data.objects.remove(gp)
     return out
@@ -191,12 +196,12 @@ def pack(models, path):
     idx = {}; blob = bytearray(); tris = 0
     for name, o in models.items():
         idx[name] = {}
-        for key, (pos, nor, col) in o.items():
+        for key, (pos, nor, col, *limb) in o.items():
             s = float(np.abs(pos).max()) or 1
-            rec = np.concatenate([np.round(pos / s * 32000), np.round(nor * 120), np.round(col * 255)], 1).astype('i4'); u, inv = np.unique(rec, axis=0, return_inverse=True); inv = inv.reshape(-1)
+            rec = np.concatenate([np.round(pos / s * 32000), np.round(nor * 120), np.round(col * 255)] + ([np.round(limb[0] * [120, 30, 60])] if limb else []), 1).astype('i4'); u, inv = np.unique(rec, axis=0, return_inverse=True); inv = inv.reshape(-1)
             # keep first-seen order so indices compress well
             while len(blob) % 4: blob.append(0)
-            off = len(blob); blob += u[:, :3].astype('<i2').tobytes(); blob += inv.astype('<u2').tobytes(); blob += u[:, 3:6].astype('i1').tobytes(); blob += u[:, 6:].astype('u1').tobytes()
-            assert len(u) < 65535; idx[name][key] = [off, len(u), len(inv), round(s, 5)]; tris += len(inv) // 3
+            off = len(blob); blob += u[:, :3].astype('<i2').tobytes(); blob += inv.astype('<u2').tobytes(); blob += u[:, 3:6].astype('i1').tobytes(); blob += u[:, 6:9].astype('u1').tobytes(); blob += u[:, 9:].astype('i1').tobytes()
+            assert len(u) < 65535; idx[name][key] = [off, len(u), len(inv), round(s, 5)] + ([1] if limb else []); tris += len(inv) // 3
     open(path, 'w').write('// Generated by art/build.py in Blender. Do not edit.\nexport const index = ' + json.dumps(idx, separators=(',', ':')) + ';\nexport const data = "' + base64.b64encode(bytes(blob)).decode() + '";\n')
     print(path, len(models), 'models', tris, 'tris', len(blob) // 1024, 'KB')
