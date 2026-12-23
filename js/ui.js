@@ -11,6 +11,7 @@ import { fmt, pick, clamp, power } from './util.js';
 // Respecs are meant to be nearly free: about one gold pile at your level.
 export const respecCost = (lvl) => Math.round(power(lvl) * 10);
 import { INV_SIZE } from './game.js';
+import { LIQUID_MAP } from './data/rooms.js';
 import { boonById, twistById, curseById } from './data/fates.js';
 import { frameImage, cartoucheImage } from './frame.js';
 import { setMuted, sfx } from './sfx.js';
@@ -272,7 +273,7 @@ export class UI {
     const img = this.mapImg.data;
     for (let i = 0; i < d.W * d.H; i++) {
       const o = i * 4;
-      if (d.explored[i] && d.grid[i]) { img[o] = 120; img[o + 1] = 110; img[o + 2] = 95; img[o + 3] = 220; }
+      if (d.explored[i] && d.grid[i]) { const v = d.grid[i], [r, gr, b] = v === 2 ? LIQUID_MAP[d.liquid] : v > 2 ? [78, 70, 62] : [128, 118, 104]; img[o] = r; img[o + 1] = gr; img[o + 2] = b; img[o + 3] = 225; }
       else if (d.explored[i]) { img[o] = 30; img[o + 1] = 26; img[o + 2] = 24; img[o + 3] = 200; }
       else img[o + 3] = 0;
     }
@@ -304,6 +305,14 @@ export class UI {
     b.classList.remove('show'); void b.offsetWidth; b.classList.add('show');
     this.bossBar(null);
     $('#descend').hidden = true; this.hudCache.stairs = false;
+  }
+
+  // Full-screen notice while a theme's models download. onTap: offer a retry.
+  loading(msg, onTap) {
+    let el = $('#kit-loading');
+    if (!msg) { if (el) el.remove(); return; }
+    if (!el) document.body.append((el = h('div', { id: 'kit-loading' })));
+    el.textContent = msg; el.onclick = onTap ? () => { el.onclick = null; onTap(); } : null;
   }
 
   toast(msg, kind = '') {

@@ -1,4 +1,5 @@
 // Procedural dungeon layout: rooms + wide corridors on a tile grid.
+import { furnish } from './furnish.js';
 import { randi, rand, pick, shuffle, chance } from './util.js';
 
 // Themes whose rooms are eroded into natural caverns instead of built masonry.
@@ -76,7 +77,8 @@ export function generateDungeon(floor, theme, layout = 'rooms') {
   if (isBoss && rooms.length) {
     // enlarge the last room into a boss arena
     const r = rooms[rooms.length - 1];
-    const nw = Math.min(16, W - r.x - 3), nh = Math.min(16, H - r.y - 3);
+    r.x = Math.min(r.x, W - 19); r.y = Math.min(r.y, H - 19); // always room for a full-size arena
+    const nw = 16, nh = 16;
     r.w = Math.max(r.w, nw); r.h = Math.max(r.h, nh); r.cx = Math.floor(r.x + r.w / 2); r.cy = Math.floor(r.y + r.h / 2);
   }
   const set = (x, y) => { if (x > 1 && y > 1 && x < W - 2 && y < H - 2) grid[y * W + x] = FLOOR; };
@@ -120,21 +122,6 @@ export function generateDungeon(floor, theme, layout = 'rooms') {
       for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if (grid[(y + dy) * W + x + dx] === FLOOR) n++;
       if (n >= 6) set(x, y);
     }
-  } else {
-    // colonnades in big halls; each room's pillars are reverted if they would cut the map apart
-    const countFloor = () => { let n = 0; for (let i = 0; i < grid.length; i++) if (grid[i] === FLOOR) n++; return n; };
-    for (const r of rooms) {
-      if (r.round || r.w < 9 || r.h < 9 || !(isBoss || chance(0.55))) continue;
-      const placed = [];
-      const rows = [r.y + 2, r.y + r.h - 3], cols = [r.x + 2, r.x + r.w - 3];
-      for (const y of rows) for (let x = r.x + 2; x <= r.x + r.w - 3; x += 3) placed.push([x, y]);
-      for (const x of cols) for (let y = r.y + 5; y <= r.y + r.h - 6; y += 3) placed.push([x, y]);
-      const keep = placed.filter(([x, y]) => grid[y * W + x] === FLOOR && Math.abs(x - r.cx) > 1 && Math.abs(y - r.cy) > 1);
-      const before = countFloor();
-      for (const [x, y] of keep) grid[y * W + x] = 0;
-      const reach = bfs(grid, W, H, r.cx, r.cy).reduce((a, v) => a + (v >= 0 ? 1 : 0), 0);
-      if (reach !== before - keep.length) for (const [x, y] of keep) grid[y * W + x] = FLOOR;
-    }
   }
 
   const start = order[0];
@@ -159,10 +146,13 @@ export function generateDungeon(floor, theme, layout = 'rooms') {
   d.randomPointInRoom = (r, margin = 1) => {
     for (let t = 0; t < 30; t++) {
       const tx = randi(r.x + margin, r.x + r.w - 1 - margin), ty = randi(r.y + margin, r.y + r.h - 1 - margin);
+      if (r === far && !isBoss && t < 25 && Math.abs(tx - r.cx) < 3 && Math.abs(ty - r.cy) < 3) continue; // keep clear of the stairs
       if (d.isFloor(tx, ty) && d.isFloor(tx + 1, ty) && d.isFloor(tx - 1, ty) && d.isFloor(tx, ty + 1) && d.isFloor(tx, ty - 1)) return d.tileCenter(tx, ty);
     }
+    for (let ty = r.y; ty < r.y + r.h; ty++) for (let tx = r.x; tx < r.x + r.w; tx++) if (d.isFloor(tx, ty)) return d.tileCenter(tx, ty);
     return d.tileCenter(r.cx, r.cy);
   };
+  furnish(d, theme.id);
   return d;
 }
 
@@ -186,18 +176,30 @@ export function moveWithCollision(d, pos, dx, dz, r) {
     const pts = [[nx - r, nz - r], [nx + r, nz - r], [nx - r, nz + r], [nx + r, nz + r]];
     return pts.every(([x, z]) => d.walkable(x, z));
   };
+  r = Math.min(r, 0.9); // anyone can cross a one-tile bridge
+  if (!tryAxis(pos.x, pos.z)) {
+    // wedged against something: slide back to the middle of the tile
+    const cx = (Math.floor(pos.x / TS) + 0.5) * TS, cz = (Math.floor(pos.z / TS) + 0.5) * TS, l = Math.hypot(cx - pos.x, cz - pos.z) || 1, k = Math.min(l, Math.max(0.05, Math.hypot(dx, dz)));
+    if (d.walkable(pos.x, pos.z)) { pos.x += ((cx - pos.x) / l) * k; pos.z += ((cz - pos.z) / l) * k; return; }
+    // somehow standing in scenery: step out to the nearest open tile
+    let best = null, bd = 1e9;
+    for (let j = -2; j <= 2; j++) for (let i = -2; i <= 2; i++) { const x = cx + i * TS, z = cz + j * TS, q = (x - pos.x) ** 2 + (z - pos.z) ** 2; if (q < bd && d.walkable(x, z)) { bd = q; best = [x, z]; } }
+    if (best) { const m = Math.sqrt(bd) || 1, s = Math.min(m, 0.2); pos.x += ((best[0] - pos.x) / m) * s; pos.z += ((best[1] - pos.z) / m) * s; }
+    return;
+  }
   if (tryAxis(pos.x + dx, pos.z)) pos.x += dx;
   if (tryAxis(pos.x, pos.z + dz)) pos.z += dz;
 }
 
 // Line of sight by stepping through the grid.
-export function hasLOS(d, ax, az, bx, bz) {
+// walk: true asks whether you could stroll there; otherwise liquid and low furniture don't block the view.
+export function hasLOS(d, ax, az, bx, bz, walk = false) {
   const dx = bx - ax, dz = bz - az;
   const len = Math.hypot(dx, dz);
   const steps = Math.ceil(len / (TS * 0.4));
   for (let i = 1; i < steps; i++) {
     const t = i / steps;
-    if (!d.walkable(ax + dx * t, az + dz * t)) return false;
+    if (!(walk ? d.walkable : d.open)(ax + dx * t, az + dz * t)) return false;
   }
   return true;
 }

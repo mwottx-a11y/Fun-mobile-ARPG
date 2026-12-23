@@ -1,6 +1,7 @@
 // Procedural low-poly meshes for heroes, monsters, loot and props. Geometries and
 // materials are shared and cached to keep mobile draw/alloc costs low.
 import * as THREE from 'three';
+import { kitModel } from './kits.js';
 
 const geoCache = new Map();
 const matCache = new Map();
@@ -240,61 +241,21 @@ export function buildGold() {
 }
 
 export function buildChest() {
-  const g = new THREE.Group();
-  g.add(part(G.box(), lambert(0x7a4a20), 1.0, 0.55, 0.7, 0, 0.28, 0));
-  const lid = part(G.box(), lambert(0x8a5a28), 1.05, 0.2, 0.75, 0, 0.62, 0); g.add(lid);
-  g.add(part(G.box(), lambert(GOLD, 0x403000), 0.15, 0.2, 0.05, 0, 0.45, 0.37));
-  g.userData.lid = lid;
+  const g = kitModel('chest'), lid = kitModel('chestlid');
+  lid.position.set(0, 0.56, -0.36); g.add(lid); g.userData.lid = lid; // hinged at the back
   return g;
 }
-export function buildPot() {
-  const g = new THREE.Group();
-  g.add(part(G.cyl(), lambert(0x9a6a40), 0.35, 0.7, 0.35, 0, 0.35, 0), part(G.cyl(), lambert(0x7a5030), 0.2, 0.15, 0.2, 0, 0.75, 0));
-  return g;
-}
+export function buildPot() { const g = kitModel('pot' + Math.floor(Math.random() * 3)); g.rotation.y = Math.random() * 6.28; return g; }
 export function buildShrine(color) {
-  const g = new THREE.Group();
-  g.add(part(G.cyl(), lambert(0x707070), 0.5, 0.3, 0.5, 0, 0.15, 0), part(G.cyl(), lambert(0x8a8a8a), 0.2, 1.4, 0.2, 0, 0.9, 0));
-  const crystal = part(G.oct(), basic(color), 0.3, 0.45, 0.3, 0, 2.0, 0); g.add(crystal);
-  g.add(part(G.disc(), basic(color, 0.3, true), 1.6, 1, 1.6, 0, 0.04, 0));
+  const g = kitModel('shrine'), crystal = part(G.oct(), basic(color), 0.3, 0.48, 0.3, 0, 1.95, 0);
+  g.add(crystal, part(G.disc(), basic(color, 0.3, true), 1.7, 1, 1.7, 0, 0.05, 0));
   g.userData.crystal = crystal;
   return g;
 }
-export function buildStairs() {
-  const g = new THREE.Group();
-  g.add(part(G.disc(), basic(0x000000), 1.4, 1, 1.4, 0, 0.02, 0));
-  const ring = part(G.ring(), basic(0x60a0ff, 0.9, true), 1.5, 1, 1.5, 0, 0.05, 0); g.add(ring);
-  const swirl = part(G.disc(), basic(0x3060ff, 0.35, true), 1.3, 1, 1.3, 0, 0.06, 0); g.add(swirl);
-  g.add(part(G.cyl(), basic(0x60a0ff, 0.15, true), 1.2, 4, 1.2, 0, 2, 0));
-  g.userData.ring = ring;
-  return g;
-}
-export function buildTorch() {
-  const g = new THREE.Group();
-  g.add(part(G.cyl(), lambert(WOOD), 0.05, 0.5, 0.05, 0, 0, 0));
-  const f = part(G.sphere(), basic(0xffa040), 0.13, 0.2, 0.13, 0, 0.32, 0); g.add(f);
-  g.add(part(G.sphere(), basic(0xff8020, 0.25, true), 0.4, 0.4, 0.4, 0, 0.32, 0));
-  g.userData.flame = f;
-  return g;
-}
-
-// Merchant stall: striped awning, crates, and a hooded trader holding a lantern.
+// The travelling merchant: a painted cart, wares, and a goblin who drives a hard bargain.
 export function buildMerchant() {
-  const g = new THREE.Group();
-  const wood = lambert(0x6a4a28), cloth = [0x8a2a2a, 0xd8c090];
-  g.add(part(G.box(), wood, 2.4, 0.12, 1.0, 0, 0.85, -0.9));
-  for (const [x, z] of [[-1.1, -1.35], [1.1, -1.35], [-1.1, -0.45], [1.1, -0.45]]) g.add(part(G.box(), wood, 0.1, x < 0 && z < -1 || x > 0 && z < -1 ? 2.3 : 0.85, 0.1, x, z < -1 ? 1.15 : 0.42, z));
-  for (let i = 0; i < 6; i++) { const a = part(G.box(), lambert(cloth[i % 2]), 0.42, 0.06, 1.4, -1.05 + i * 0.42, 2.25, -0.75); a.rotation.x = -0.35; g.add(a); }
-  g.add(part(G.box(), lambert(0x7a5a34), 0.5, 0.5, 0.5, -1.6, 0.25, -0.6), part(G.box(), lambert(0x7a5a34), 0.4, 0.4, 0.4, -1.55, 0.7, -0.6));
-  g.add(part(G.cyl(), lambert(0x5a3a20), 0.25, 0.6, 0.25, 1.6, 0.3, -0.8));
-  // wares on the counter
-  g.add(part(G.oct(), basic(0xc45cff), 0.12, 0.18, 0.12, -0.6, 1.05, -0.9), part(G.oct(), basic(0xffd84a), 0.12, 0.18, 0.12, 0, 1.05, -0.9), part(G.cyl(), basic(0xff4060), 0.08, 0.2, 0.08, 0.6, 1.02, -0.9));
-  // trader
-  const robe = lambert(0x3a2a5a);
-  g.add(part(G.cone(), robe, 0.45, 1.3, 0.45, 0, 0.65, -1.6), part(G.sphere(), lambert(0xd0a080), 0.22, 0.22, 0.22, 0, 1.45, -1.6), part(G.cone(), robe, 0.3, 0.55, 0.3, 0, 1.68, -1.62));
-  const lantern = part(G.sphere(), basic(0xffc860), 0.12, 0.14, 0.12, 0.45, 1.1, -1.35);
-  g.add(lantern, part(G.sphere(), basic(0xffa040, 0.25, true), 0.45, 0.45, 0.45, 0.45, 1.1, -1.35));
-  g.add(part(G.disc(), basic(0xffc860, 0.18, true), 2.6, 1, 2.0, 0, 0.04, -0.6));
-  g.userData.lantern = lantern;
+  const g = new THREE.Group(), cart = kitModel('stall'); cart.position.z = -0.9; g.add(cart);
+  const lantern = part(G.sphere(), basic(0xffa040, 0.25, true), 0.45, 0.45, 0.45, 1.3, 1.85, -0.5);
+  g.add(lantern, part(G.disc(), basic(0xffc860, 0.2, true), 2.8, 1, 2.2, 0, 0.05, -0.4)); g.userData.lantern = lantern;
   return g;
 }

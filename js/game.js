@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { generateDungeon, moveWithCollision, hasLOS, TS, FLOOR } from './dungeon.js';
 import { buildWorld, setupLights, applyTheme } from './world.js';
 import { buildMerchant } from './models.js';
+import { getKit, loadKit } from './kits.js';
 import { isShopFloor, ensureShop } from './shop.js';
 import { buildHero, buildMinion, tickBlink } from './characters.js';
 import { setHeroGear, buildDrop, buildGold, buildChest, buildPot, buildShrine, GEO, basic, lambert } from './models.js';
@@ -174,11 +175,19 @@ export class Game {
   }
 
   loadFloor(floor) {
+    // a theme's models arrive the first time you visit it; hold the door until they have
+    const hero = this.hero, want = this.fate.prepare(floor).theme;
+    if (!getKit(want) || !getKit('common')) {
+      this.running = false; this.ui.loading('Unpacking the scenery…');
+      Promise.all([loadKit('common'), loadKit(want)]).then(() => { if (this.hero !== hero) return; this.ui.loading(null); this.running = true; this.loadFloor(floor); },
+        () => this.ui.loading('The scenery got lost on the way. Tap to try again.', () => this.loadFloor(floor)));
+      return;
+    }
+    this.ui.loading(null);
     this.clearFloor();
-    const hero = this.hero;
     hero.floor = floor;
     hero.maxFloor = Math.max(hero.maxFloor || 1, floor);
-    const plan = this.fate.prepare(floor);
+    const plan = this.fate.run.now;
     this.theme = floorTheme(plan.theme, floor);
     do this.dungeon = generateDungeon(floor, this.theme, plan.layout); while (!this.dungeon.connected);
     this.world = buildWorld(this.scene, this.dungeon, this.theme, this.lights);
@@ -213,6 +222,14 @@ export class Game {
     this.ui.onFloorLoaded(floor, this.theme, d.isBoss);
     saveHero(hero);
     this.fate.onFloor();
+    this.fetchKits();
+  }
+
+  // Quietly fetch the other themes, one at a time, so doors open without a wait.
+  async fetchKits() {
+    if (this._fetching) return; this._fetching = true;
+    for (const id of ['crypt', 'caves', 'nest', 'frozen', 'hell', 'storm', 'swamp', 'abyss']) if (!getKit(id)) { await new Promise((r) => setTimeout(r, 1500)); try { await loadKit(id); } catch {} }
+    this._fetching = false;
   }
 
   maxPotions() { return Math.max(1, 4 + Math.floor((this.hero.level || 1) / 15) + this.fate.extraPotions()); }
@@ -341,7 +358,7 @@ export class Game {
 
   addProp(kind, x, z) {
     let mesh, data = { kind, x, z, used: false };
-    if (kind === 'chest') { mesh = buildChest(); mesh.rotation.y = pick([0, Math.PI / 2, Math.PI, -Math.PI / 2]); }
+    if (kind === 'chest') { mesh = buildChest(); mesh.rotation.y = rand(-0.6, 0.6); }
     else if (kind === 'pot') mesh = buildPot();
     else { data.shrine = pick(SHRINES); mesh = buildShrine(data.shrine.color); }
     mesh.position.set(x, 0, z);
@@ -785,7 +802,7 @@ export class Game {
 
     // world anim
     const now = performance.now() / 1000;
-    this.world.update(dt, now, p.pos);
+    this.world.update(dt, now, p.pos, this.zoom);
     this.fate.update(dt);
     this.updateBlobs();
 
@@ -954,7 +971,7 @@ export class Game {
           if (p.chase !== t) { p.chase = t; p.chaseT = 2; }
           const dx = t.pos.x - p.pos.x, dz = t.pos.z - p.pos.z, l = Math.hypot(dx, dz) || 1;
           let mx = dx / l, mz = dz / l;
-          if (!hasLOS(this.dungeon, p.pos.x, p.pos.z, t.pos.x, t.pos.z)) { p.chase = null; }
+          if (!hasLOS(this.dungeon, p.pos.x, p.pos.z, t.pos.x, t.pos.z, true)) { p.chase = null; }
           moveWithCollision(this.dungeon, p.pos, mx * spd * dt, mz * spd * dt, p.radius);
           if (p.swing <= 0) p.facing = Math.atan2(dx, dz);
           moving = true;
@@ -1000,7 +1017,7 @@ export class Game {
     const st = this.world.stairsPos;
     this.nearStairs = this.world.stairs.visible && dist2(st.x, st.z, p.pos.x, p.pos.z) < 2.6 * 2.6;
     this.nearMerchant = !!this.merchant && dist2(this.merchant.x, this.merchant.z, p.pos.x, p.pos.z) < 3.2 * 3.2;
-    if (this.merchant) this.merchant.mesh.userData.lantern.scale.setScalar(0.12 * (0.9 + Math.sin(now * 7) * 0.1));
+    if (this.merchant) this.merchant.mesh.userData.lantern.scale.setScalar(0.45 * (0.9 + Math.sin(now * 7) * 0.1));
   }
 
   // Turn a drag-aim vector from a skill button into a target for castSkill.
@@ -1072,7 +1089,7 @@ export class Game {
   }
 
   updateMinions(dt) {
-    const p = this.player;
+    const p = this.player, hop = { walkable: this.dungeon.open }; // your friends hop over pools and pews
     for (const m of [...this.minions]) {
       m.atkT -= dt; m.retarget -= dt;
       if (m.retarget <= 0 || !m.target || m.target.dead) { m.retarget = 0.4; m.target = this.findTarget(m.ranged ? 11 : 9, m.pos); }
@@ -1095,7 +1112,7 @@ export class Game {
         mx = dx / d; mz = dz / d; m.facing = Math.atan2(dx, dz);
       }
       if (mx || mz) {
-        moveWithCollision(this.dungeon, m.pos, mx * m.speed * dt, mz * m.speed * dt, 0.3);
+        moveWithCollision(hop, m.pos, mx * m.speed * dt, mz * m.speed * dt, 0.3);
         const b = Math.abs(Math.sin(performance.now() / 80));
         m.mesh.userData.body.position.y = b * 0.14; m.mesh.userData.body.rotation.z = Math.sin(performance.now() / 80) * 0.1;
       }
@@ -1124,8 +1141,8 @@ export class Game {
       const ang = pr.ang + wob;
       const ox = pr.x, oz = pr.z;
       pr.x += Math.sin(ang) * pr.speed * dt * slow; pr.z += Math.cos(ang) * pr.speed * dt * slow;
-      if (pr.bounce > 0 && !this.dungeon.walkable(pr.x, pr.z) && this.dungeon.walkable(ox, oz)) {
-        const hx = !this.dungeon.walkable(pr.x, oz), hz = !this.dungeon.walkable(ox, pr.z);
+      if (pr.bounce > 0 && !this.dungeon.open(pr.x, pr.z) && this.dungeon.open(ox, oz)) {
+        const hx = !this.dungeon.open(pr.x, oz), hz = !this.dungeon.open(ox, pr.z);
         if (hx || !hz) pr.ang = -pr.ang;
         if (hz || !hx) pr.ang = Math.PI - pr.ang;
         pr.x = ox; pr.z = oz; pr.bounce--; pr.hit.clear(); pr.life = Math.max(pr.life, 7 / pr.speed);
@@ -1134,7 +1151,7 @@ export class Game {
       pr.mesh.position.set(pr.x, pr.wobble ? 0.8 : 1, pr.z);
       pr.mesh.rotation.y = ang;
       if (pr.wobble) pr.mesh.rotation.x += dt * 12;
-      if (!this.dungeon.walkable(pr.x, pr.z)) dead = true;
+      if (!this.dungeon.open(pr.x, pr.z)) dead = true;
       if (!dead) {
         if (pr.owner === 'player') {
           for (const e of this.activeEnemies) {
@@ -1174,7 +1191,7 @@ export class Game {
         }
       }
       if (dead) {
-        if (pr.explode && pr.owner === 'player' && !pr.exploded && (pr.life <= 0 || !this.dungeon.walkable(pr.x, pr.z))) { this.fx.flash(pr.x, pr.z, pr.explode, pr.color, 0.35, 0.7); this.aoePlayer(pr.x, pr.z, pr.explode, pr.hitOpts); }
+        if (pr.explode && pr.owner === 'player' && !pr.exploded && (pr.life <= 0 || !this.dungeon.open(pr.x, pr.z))) { this.fx.flash(pr.x, pr.z, pr.explode, pr.color, 0.35, 0.7); this.aoePlayer(pr.x, pr.z, pr.explode, pr.hitOpts); }
         this.scene.remove(pr.mesh);
         this.projectiles.splice(i, 1);
         this.projPool.push(pr);
@@ -1276,7 +1293,6 @@ export class Game {
       if (d2 > r * r || p.dead) continue;
       pr.used = true;
       if (pr.kind === 'chest') {
-        pr.mesh.userData.lid.position.z = -0.2; pr.mesh.userData.lid.position.y = 0.75;
         const n = randi(2, 3) + (chance(0.1) ? 2 : 0) + this.fate.n('finders');
         for (let i = 0; i < n; i++) this.schedule(i * 0.15, () => this.spawnItem(pr.x, pr.z, { ilvl: this.floorLevel + 1, minRarity: 1 }));
         for (let i = 0; i < 3; i++) this.spawnGold(pr.x, pr.z, this.floorLevel, 1.5);

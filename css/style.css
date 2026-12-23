@@ -298,3 +298,4 @@ body.lefty #actions .ico, body.lefty #actions .cdt, body.lefty #actions .lock, b
 .boon-row { display: flex; gap: 10px; align-items: center; padding: 6px 0; border-top: 1px solid var(--line); } .boon-row > span { font-size: 22px; min-width: 40px; text-align: center; } .boon-row > div { display: flex; flex-direction: column; } .boon-row.bad b { color: #ff8070; }
 .death-wrap { padding-top: 9vh; } #death-run { margin: 14px 0 20px; } #death-run h3 { font-family: Cinzel, serif; font-size: 20px; color: #f0d8b0; margin: 0 0 4px; } #death-run p { margin: 4px 0; }
 .run-boons { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; margin: 10px 0; } .run-boons span { background: var(--panel2); border-radius: 8px; padding: 3px 8px; font-size: 13px; }
+#kit-loading { position: fixed; inset: 0; z-index: 40; display: grid; place-items: center; text-align: center; padding: 24px; background: #0b0a10; color: #f0d8b0; font-family: Cinzel, serif; font-size: 20px; }

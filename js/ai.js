@@ -148,7 +148,7 @@ export function updateEnemy(G, e, dt) {
   }
   if (e.state === 'recover') { e.t -= dt; if (e.t > 0) return; e.state = 'chase'; }
 
-  const los = d < 14 ? hasLOSCached(G, e, tgt, dt) : false;
+  const los = d < 14 ? hasLOSCached(G, e, tgt, dt) : false, clear = los && e.walkCache;
   const inRange = d <= def.range + (tgt.radius || 0.4) && (def.ai === 'melee' || def.ai === 'brute' || def.ai === 'bomber' || los);
   if (inRange && e.atkT <= 0) {
     face(angTo(e.pos, tgt.pos));
@@ -161,7 +161,7 @@ export function updateEnemy(G, e, dt) {
   if ((def.ai === 'ranged' || def.ai === 'caster') && los && d < def.keep) { mx = -dx / d; mz = -dz / d; }
   else if (!inRange || def.ai === 'melee' || def.ai === 'bomber') {
     if (d > (def.ai === 'ranged' || def.ai === 'caster' ? def.range * 0.8 : def.range * 0.7) || !los) {
-      if (los || tgt !== p) { mx = dx / d; mz = dz / d; }
+      if (clear || tgt !== p) { mx = dx / d; mz = dz / d; }
       else { const f = G.flowDir(e.pos.x, e.pos.z); mx = f[0]; mz = f[1]; }
     }
   }
@@ -174,7 +174,7 @@ export function updateEnemy(G, e, dt) {
 
 function hasLOSCached(G, e, tgt, dt) {
   e.losCacheT = (e.losCacheT || 0) - dt;
-  if (e.losCacheT <= 0 || e.losCache === undefined) { e.losCacheT = 0.2; e.losCache = hasLOS(G.dungeon, e.pos.x, e.pos.z, tgt.pos.x, tgt.pos.z); }
+  if (e.losCacheT <= 0 || e.losCache === undefined) { e.losCacheT = 0.2; e.losCache = hasLOS(G.dungeon, e.pos.x, e.pos.z, tgt.pos.x, tgt.pos.z); e.walkCache = e.losCache && hasLOS(G.dungeon, e.pos.x, e.pos.z, tgt.pos.x, tgt.pos.z, true); }
   return e.losCache;
 }
 
@@ -338,7 +338,7 @@ function bossTick(G, e, tgt, d, dt, slow) {
     return;
   }
   if (d > 2.5) {
-    const los = hasLOSCached(G, e, tgt, dt);
+    const los = hasLOSCached(G, e, tgt, dt) && e.walkCache;
     let mx, mz;
     if (los || tgt !== G.player) { mx = (tgt.pos.x - e.pos.x) / d; mz = (tgt.pos.z - e.pos.z) / d; }
     else [mx, mz] = G.flowDir(e.pos.x, e.pos.z);

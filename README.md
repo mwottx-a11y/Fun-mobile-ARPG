@@ -37,6 +37,18 @@ A **delve** starts when you set out and ends when you fall. Your level, gear and
 - **The dungeon:** 8 themes (Crypt, Goblin Warrens, Spider Nest, Frozen Depths, Infernal Forge, Storm Spire, Plague Bog, Abyss) chosen door by door, with "Ascended/Mythic/Eternal" tiers every 40 floors. 8 monster archetypes, champion and rare elite packs with 12 modifiers, a boss every 5 floors with a randomized ability set and an enrage phase. Chests, pots, shrines, waypoints every 5 floors, minimap (tap to enlarge).
 - **Saves** to localStorage, multiple heroes, auto-save, auto-salvage and auto-attack options, quality/zoom settings, procedural sound effects.
 
+## Art pipeline
+
+The dungeon is built in Blender by script. `art/kit.py` holds the modelling helpers (bevels, displacement, baked ambient occlusion), `art/themes.py` describes about 180 models across 8 themes, and `art/floors.py` models floor surfaces on a repeating tile and renders them in Cycles. To rebuild after an edit:
+
+```sh
+pip install bpy numpy pillow      # Blender as a Python module, no app needed
+python art/build.py kits          # all models: seconds. Add theme names to limit it
+python art/build.py tex crypt_a   # one floor texture: a minute or two
+```
+
+Output goes to `js/kits/` and `assets/`. The game only downloads a theme when you first need it, then fetches the rest quietly.
+
 ## Code map
 
 | File | Purpose |
@@ -44,7 +56,8 @@ A **delve** starts when you set out and ends when you fall. Your level, gear and
 | `js/data/*.js` | Races, classes & skills, items/affixes/powers, monsters & themes |
 | `js/stats.js` | Stat aggregation and derived formulas |
 | `js/loot.js` | Item generation, salvage and forge costs |
-| `js/dungeon.js` / `js/world.js` | Layout generation / instanced three.js rendering |
+| `js/dungeon.js`, `js/furnish.js`, `js/data/rooms.js` | Floor plans / furnishing rooms, pools and bridges / room recipes per theme |
+| `js/kits.js`, `js/world.js` | Loading Blender kits / building and lighting the floor from them |
 | `js/game.js` | Main loop, player, minions, projectiles, hazards, loot, floors |
 | `js/fate.js`, `js/data/fates.js` | The delve: boons, doors, twists, events, rival / their data |
 | `js/skills.js` / `js/combat.js` / `js/ai.js` | Skill engine / damage pipeline & powers / monster AI |

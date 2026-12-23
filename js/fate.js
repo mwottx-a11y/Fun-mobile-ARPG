@@ -157,8 +157,8 @@ export class Fate {
   // ---------------- floor setup ----------------
   onFloor() {
     const G = this.G, L = G.lights, tw = this.twist, dark = tw === 'dark';
-    L.hemi.intensity = dark ? 0.1 : 0.95; L.dir.intensity = dark ? 0.03 : 0.45;
-    L.player.intensity = dark ? 34 : 30; L.player.distance = dark ? 11 : 22;
+    if (dark) { L.hemi.intensity = 0.12; L.dir.intensity = 0.04; G.world.pools.opacity = 0.12; if (G.world.liquid) G.world.liquid.uniforms.lum.value = 0.35; }
+    if (dark) { L.player.intensity = 34; L.player.distance = 11; }
     if (tw === 'bloodmoon') { L.hemi.color.set(0xff6050); L.player.color.set(0xff9080); }
     if (!G.dungeon.isBoss) { this.placeEvents(); this.surpriseT = chance(0.8) ? rand(22, 60) : 1e9; }
     if (tw === 'gold') for (let i = 0; i < 3; i++) this.place((x, z) => this.goblin(x, z));
@@ -236,7 +236,7 @@ export class Fate {
     }
     if (T.wave >= 3 && !T.foes.length) {
       this.trial = null;
-      T.mesh.userData.lid.position.set(0, 0.75, -0.2); T.mesh.userData.lid.rotation.x = -1.2;
+      T.mesh.userData.lid.rotation.x = -1.2;
       for (let i = 0; i < 6; i++) G.schedule(i * 0.14, () => G.spawnItem(T.x, T.z, { ilvl: G.floorLevel + 2, minRarity: i ? 2 : 3 }));
       for (let i = 0; i < 8; i++) G.spawnGold(T.x, T.z, G.floorLevel, 2);
       G.fx.burst(T.x, 1, T.z, 0xffd040, 50, 8, 1); G.ui.toast('The curse lifts. The chest is yours!', 'legendary'); sfx('epic');
